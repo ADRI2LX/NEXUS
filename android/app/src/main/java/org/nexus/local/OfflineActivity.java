@@ -19,7 +19,7 @@ public final class OfflineActivity extends Activity {
     private LinearLayout root,results;
     private EditText query;
     private String pendingExport;
-    private static final int EXPORT=41;
+    private static final int EXPORT=41, IMPORT=42;
     private int pad;
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);
@@ -48,6 +48,10 @@ public final class OfflineActivity extends Activity {
         screen();text(root,"NEXUS · Offline library",24);
         text(root,"Private local drafts. No Termux or Internet needed. Drafts are not signed NEXUS revisions.",14);
         button(root,"New draft",()->edit(null));
+        button(root,"Import UTF-8 text",()->{
+            Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("text/plain").addCategory(Intent.CATEGORY_OPENABLE);
+            startActivityForResult(i,IMPORT);
+        });
         button(root,"Connect to full NEXUS engine",()->startActivity(new Intent(this,MainActivity.class)));
         query=field(root,"Search drafts","",200);query.setSingleLine(true);
         button(root,"Search",this::refresh);
@@ -64,10 +68,11 @@ public final class OfflineActivity extends Activity {
             }
         }catch(RuntimeException e){text(results,"Unable to read local drafts",14);}
     }
-    private void edit(DraftStore.Draft draft){
+    private void edit(DraftStore.Draft draft){edit(draft,"");}
+    private void edit(DraftStore.Draft draft,String imported){
         screen();text(root,draft==null?"New draft":"Edit draft",24);
         EditText title=field(root,"Title",draft==null?"":draft.title,DraftRules.MAX_TITLE);title.setSingleLine(true);
-        EditText body=field(root,"Knowledge text",draft==null?"":draft.text,DraftRules.MAX_TEXT);
+        EditText body=field(root,"Knowledge text",draft==null?imported:draft.text,DraftRules.MAX_TEXT);
         body.setMinLines(8);body.setGravity(android.view.Gravity.TOP);
         button(root,"Save draft",()->{
             try{store.save(draft==null?0:draft.id,title.getText().toString(),body.getText().toString());home();}
@@ -93,6 +98,14 @@ public final class OfflineActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putString("export",pendingExport);}
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==IMPORT){
+            if(result==RESULT_OK&&data!=null&&data.getData()!=null){
+                try(java.io.InputStream in=getContentResolver().openInputStream(data.getData())){
+                    edit(null,DraftImport.read(in));
+                }catch(Exception e){Toast.makeText(this,"Import failed: choose a valid small UTF-8 text file",Toast.LENGTH_LONG).show();}
+            }
+            return;
+        }
         if(request!=EXPORT)return;
         try{
             if(result==RESULT_OK&&data!=null&&data.getData()!=null&&pendingExport!=null){
