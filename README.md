@@ -169,3 +169,6 @@ Run nexus search-vector LIB QUERY for offline TF-IDF cosine ranking. It uses acc
 
 ## v0.30: vector search and model registry workspace
 The library search results link to lexical and TF-IDF modes. The AI models page shows registered candidates, reported evaluation metrics and the active selection. Start the hub with --model-registry PATH (or use the default models directory next to the library). The web page is read-only; register and activate via tools/registry.py. It does not execute candidate classifiers or automatically replace the optional Ollama model. HTTP smoke tests cover the added routes.
+
+## v0.31: explicit local conversation memory
+Use python tools/memory.py --db memory.sqlite --library library new Research to create a session. Pass --memory-db memory.sqlite --session SESSION_ID to tools/assistant.py to record a question and its unverified answer. Use the memory list, history and forget commands to inspect or delete a session. Sessions are scoped to the canonical library path. Nothing is stored automatically, and stored turns are not yet included in model prompts. The database is not encrypted; secure_delete is enabled but removal cannot erase external backups or filesystem copies.

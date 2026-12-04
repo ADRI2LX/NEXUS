@@ -5,6 +5,7 @@ import pathlib
 import re
 import subprocess
 import urllib.request
+import memory
 
 MAX_RESPONSE=2*1024*1024
 
@@ -60,9 +61,16 @@ def main():
     parser.add_argument("--binary",required=True,type=pathlib.Path)
     parser.add_argument("--library",required=True,type=pathlib.Path)
     parser.add_argument("--model",help="Optional already installed local Ollama model")
+    parser.add_argument("--memory-db",type=pathlib.Path)
+    parser.add_argument("--session")
     parser.add_argument("question")
     args=parser.parse_args()
-    print(json.dumps(answer(args.binary.resolve(strict=True),args.library.resolve(),args.question,args.model),indent=2,ensure_ascii=False))
+    if bool(args.memory_db)!=bool(args.session):parser.error("--memory-db and --session must be supplied together")
+    library=args.library.resolve()
+    if args.session:memory.history(args.memory_db,library,args.session,1)
+    result=answer(args.binary.resolve(strict=True),library,args.question,args.model)
+    if args.session:memory.remember(args.memory_db,library,args.session,args.question,result)
+    print(json.dumps(result,indent=2,ensure_ascii=False))
 
 if __name__=="__main__":
     main()
