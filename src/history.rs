@@ -15,7 +15,7 @@ impl History {
         let mut pending = std::collections::BTreeMap::new();
         for id in list(&source.revisions)? {
             let r = source.read(&id)?;
-            if existing.contains(&id) { let local=self.read(&id)?; get(&self.objects,&local.revision.object)?; continue; }
+            if existing.contains(&id) { let local=self.read(&id)?; crate::attachments::validate(self,&local.revision)?; continue; }
             pending.insert(id,r);
         }
         let mut known=existing;
@@ -25,8 +25,7 @@ impl History {
             if ready.is_empty(){return Err(invalid("missing parent or cyclic history"));}
             for id in ready {
                 let r=pending.remove(&id).expect("known pending revision");
-                let bytes=get(&source.objects,&r.revision.object)?;
-                put(&self.objects,&bytes)?;
+                crate::attachments::copy_dependencies(source,self,&r.revision)?;
                 self.append(&r)?;
                 known.insert(id);
                 count+=1;
@@ -36,7 +35,7 @@ impl History {
     }
     pub fn append(&self, r: &SignedRevision) -> io::Result<String> {
         if !r.verify() { return Err(invalid("invalid revision signature")); }
-        get(&self.objects, &r.revision.object)?;
+        crate::attachments::validate(self,&r.revision)?;
         for parent in &r.revision.parents { self.read(parent)?; }
         let bytes = serde_json::to_vec(r).map_err(io::Error::other)?;
         put(&self.revisions, &bytes)
