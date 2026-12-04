@@ -74,3 +74,17 @@ To import a signed library over mutual TLS, start two serve-tls processes for ob
 cargo run -- pull-library-tls staging destination 127.0.0.1:7878 127.0.0.1:7879 localhost ca.pem client.pem client.key
 ```
 The two servers must use certificates matching the supplied server name. Staging and destination must be separate, non-nested paths; the CLI rejects overlapping directories.
+
+## v0.10: causal collaborative metadata and audit
+Create a JSON patch, for example:
+```json
+{"format":"nexus-metadata-v1","fields":{"title":"Science lesson","language":"fr"}}
+```
+```sh
+cargo run -- meta-publish library author.key Metadata patch.json
+cargo run -- meta-view library HEAD_ID
+cargo run -- meta-publish library author.key Edit edit.json PARENT_ID
+cargo run -- meta-view library HEAD_A HEAD_B
+cargo run -- audit library
+```
+Multiple concurrent values survive until a subsequent signed patch references all relevant heads and resolves the field. JSON null represents deletion, not physical erasure. This is a causal multi-value register for metadata, not collaborative rich text or a general CRDT editor. Patches are limited to 1 MiB and a materialization to 512 revisions. Audit checks stored hashes, signatures and direct references; its unreferenced object count is informational, not permission to delete (raw chunks may still be needed).
