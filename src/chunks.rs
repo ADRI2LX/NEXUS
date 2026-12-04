@@ -35,10 +35,8 @@ pub fn read_manifest(root:&Path,id:&str)->io::Result<Manifest>{
     }
     Ok(m)
 }
-pub fn extract(root:&Path,id:&str,destination:&Path)->io::Result<()>{
+fn stream_verified(root:&Path,id:&str,mut output:impl Write)->io::Result<()>{
     let manifest=read_manifest(root,id)?;
-    let parent=destination.parent().filter(|p|!p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let mut temp=tempfile::NamedTempFile::new_in(parent)?;
     let mut remaining=manifest.length;
     let mut hasher=blake3::Hasher::new();
     for chunk in manifest.chunks{
@@ -47,9 +45,16 @@ pub fn extract(root:&Path,id:&str,destination:&Path)->io::Result<()>{
         if bytes.len() as u64!=expected{return Err(invalid("invalid chunk length"));}
         remaining-=expected;
         hasher.update(&bytes);
-        temp.write_all(&bytes)?;
+        output.write_all(&bytes)?;
     }
     if remaining!=0 || hasher.finalize().to_hex().as_str()!=manifest.digest{return Err(invalid("file digest mismatch"));}
+    Ok(())
+}
+pub fn verify(root:&Path,id:&str)->io::Result<()>{stream_verified(root,id,io::sink())}
+pub fn extract(root:&Path,id:&str,destination:&Path)->io::Result<()>{
+    let parent=destination.parent().filter(|p|!p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let mut temp=tempfile::NamedTempFile::new_in(parent)?;
+    stream_verified(root,id,&mut temp)?;
     temp.as_file().sync_all()?;
     temp.persist_noclobber(destination).map_err(|e|e.error)?;
     Ok(())
