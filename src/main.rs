@@ -22,6 +22,15 @@ fn addr(value:&str)->io::Result<SocketAddr>{value.parse().map_err(|_|err("expect
 fn main()->io::Result<()>{
     let args:Vec<String>=env::args().collect();
     match args.as_slice(){
+        [_,cmd,root,file] if cmd=="add-large"=>println!("{}",nexus::chunks::store_file(Path::new(root),Path::new(file))?),
+        [_,cmd,root,id,file] if cmd=="extract-large"=>nexus::chunks::extract(Path::new(root),id,Path::new(file))?,
+        [_,cmd,staging,dst,objects,revisions,name,ca,cert,key] if cmd=="pull-library-tls"=>{
+            let stage=history(staging)?;
+            let ca=Path::new(ca); let cert=Path::new(cert); let key=Path::new(key);
+            nexus::secure_network::pull(addr(objects)?,name,&stage.objects,ca,cert,key)?;
+            nexus::secure_network::pull(addr(revisions)?,name,&stage.revisions,ca,cert,key)?;
+            println!("Imported {} revisions",history(dst)?.import(&stage)?);
+        },
         [_,cmd,root,file] if cmd=="add"=>println!("{}",nexus::put(Path::new(root),&read_file(file)?)?),
         [_,cmd,root] if cmd=="list"=>{for id in nexus::list(Path::new(root))?{println!("{id}");}},
         [_,cmd,src,dst] if cmd=="sync"=>println!("Copied {} objects",nexus::sync(Path::new(src),Path::new(dst))?),
@@ -82,7 +91,7 @@ fn main()->io::Result<()>{
             network::serve(TcpListener::bind(addr(ip)?)?,Path::new(root))?;
         },
         [_,cmd,root,ip] if cmd=="pull"=>println!("Copied {} objects",network::pull(addr(ip)?,Path::new(root))?),
-        _=>return Err(err("Usage: nexus add STORE FILE | list STORE | sync SOURCE DEST | keygen KEY | publish LIB KEY TITLE FILE [--parent ID] [--source URL] | inspect LIB ID | heads LIB | search LIB QUERY | sync-history SOURCE DEST | trust POLICY AUTHOR STATUS | assess LIB ID POLICY | verify-wasm FILE EXPECTED | verify-arithmetic EXPR EXPECTED | pull-library STAGING DEST OBJECTS_ADDR REVISIONS_ADDR | serve-tls STORE IP:PORT CA CERT KEY | pull-tls STORE IP:PORT SERVER_NAME CA CERT KEY | serve-public STORE IP:PORT | pull STORE IP:PORT")),
+        _=>return Err(err("Usage: nexus add-large STORE FILE | extract-large STORE ID FILE | pull-library-tls STAGING DEST OBJECTS_ADDR REVISIONS_ADDR SERVER_NAME CA CERT KEY | add STORE FILE | list STORE | sync SOURCE DEST | keygen KEY | publish LIB KEY TITLE FILE [--parent ID] [--source URL] | inspect LIB ID | heads LIB | search LIB QUERY | sync-history SOURCE DEST | trust POLICY AUTHOR STATUS | assess LIB ID POLICY | verify-wasm FILE EXPECTED | verify-arithmetic EXPR EXPECTED | pull-library STAGING DEST OBJECTS_ADDR REVISIONS_ADDR | serve-tls STORE IP:PORT CA CERT KEY | pull-tls STORE IP:PORT SERVER_NAME CA CERT KEY | serve-public STORE IP:PORT | pull STORE IP:PORT")),
     }
     Ok(())
 }
