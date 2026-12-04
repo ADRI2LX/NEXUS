@@ -46,12 +46,31 @@ fn main()->io::Result<()>{
         [_,cmd,root] if cmd=="heads"=>json(&history(root)?.heads()?)?,
         [_,cmd,root,query] if cmd=="search"=>json(&search::search(&history(root)?,query,20)?)?,
         [_,cmd,src,dst] if cmd=="sync-history"=>println!("Imported {} revisions",history(dst)?.import(&history(src)?)?),
+        [_,cmd,path,id,status] if cmd=="trust"=>{
+            let status=match status.as_str(){"trusted"=>nexus::trust::Status::Trusted,"blocked"=>nexus::trust::Status::Blocked,"unknown"=>nexus::trust::Status::Unknown,_=>return Err(err("invalid trust status"))};
+            let path=Path::new(path);
+            let mut policy=nexus::trust::TrustStore::load(path)?;
+            policy.set(id,status)?;
+            policy.save(path)?;
+        },
+        [_,cmd,root,id,policy] if cmd=="assess"=>json(&nexus::evidence::assess(&history(root)?,id,&nexus::trust::TrustStore::load(Path::new(policy))?)?)?,
+        [_,cmd,expr,expected] if cmd=="verify-arithmetic"=>{
+            let report=nexus::verify::check(expr,expected.parse().map_err(|_|err("expected integer"))?)?;
+            json(&report)?;
+            if !report.matches{return Err(err("verification mismatch"));}
+        },
+        [_,cmd,staging,dst,objects,revisions] if cmd=="pull-library"=>{
+            let stage=history(staging)?;
+            network::pull(addr(objects)?,&stage.objects)?;
+            network::pull(addr(revisions)?,&stage.revisions)?;
+            println!("Imported {} revisions",history(dst)?.import(&stage)?);
+        },
         [_,cmd,root,ip] if cmd=="serve-public"=>{
             eprintln!("WARNING: public unencrypted read-only store; never use private content.");
             network::serve(TcpListener::bind(addr(ip)?)?,Path::new(root))?;
         },
         [_,cmd,root,ip] if cmd=="pull"=>println!("Copied {} objects",network::pull(addr(ip)?,Path::new(root))?),
-        _=>return Err(err("Usage: nexus add STORE FILE | list STORE | sync SOURCE DEST | keygen KEY | publish LIB KEY TITLE FILE [--parent ID] [--source URL] | inspect LIB ID | heads LIB | search LIB QUERY | sync-history SOURCE DEST | serve-public STORE IP:PORT | pull STORE IP:PORT")),
+        _=>return Err(err("Usage: nexus add STORE FILE | list STORE | sync SOURCE DEST | keygen KEY | publish LIB KEY TITLE FILE [--parent ID] [--source URL] | inspect LIB ID | heads LIB | search LIB QUERY | sync-history SOURCE DEST | trust POLICY AUTHOR STATUS | assess LIB ID POLICY | verify-arithmetic EXPR EXPECTED | pull-library STAGING DEST OBJECTS_ADDR REVISIONS_ADDR | serve-public STORE IP:PORT | pull STORE IP:PORT")),
     }
     Ok(())
 }
