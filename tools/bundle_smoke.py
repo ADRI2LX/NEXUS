@@ -21,6 +21,19 @@ def main(binary):
         assert "Imported 1 revisions" in bundle.import_bundle(binary,archive,dest)
         assert "Imported 0 revisions" in bundle.import_bundle(binary,archive,dest)
         assert "Offline educational knowledge" in bundle.command(binary,"read-document",dest,revision)
+        other=root/"private.txt"
+        other.write_text("Private unrelated material",encoding="utf-8")
+        private_id=bundle.command(binary,"publish",source,key,"Private",other).strip()
+        child=bundle.command(binary,"publish",source,key,"Lesson two",lesson,"--parent",revision).strip()
+        selected=root/"selected.zip"
+        assert bundle.export_selected(binary,source,selected,[child])==3
+        with zipfile.ZipFile(selected) as z:
+            assert "revisions/"+private_id not in z.namelist()
+            assert "revisions/"+revision in z.namelist()
+            assert "revisions/"+child in z.namelist()
+        selected_dest=root/"selected-dest"
+        assert "Imported 2 revisions" in bundle.import_bundle(binary,selected,selected_dest)
+        assert "Imported 0 revisions" in bundle.import_bundle(binary,selected,selected_dest)
         bad=root/"bad.zip"
         with zipfile.ZipFile(bad,"w") as z:z.writestr("../escape","bad")
         try:bundle.import_bundle(binary,bad,dest)

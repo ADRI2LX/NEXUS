@@ -49,6 +49,17 @@ def export_bundle(binary,library,output):
         temporary.unlink(missing_ok=True)
     return len(entries)
 
+def export_selected(binary,library,output,revisions):
+    library=Path(library).resolve(strict=True)
+    output=Path(output).resolve()
+    if output.is_relative_to(library):raise ValueError("bundle must be outside source library")
+    if not 1<=len(revisions)<=128 or any(not re.fullmatch(r"[0-9a-f]{64}",r) for r in revisions):
+        raise ValueError("invalid revision selection")
+    with tempfile.TemporaryDirectory(prefix="nexus-selection-") as name:
+        stage=Path(name)/"library"
+        command(binary,"exchange",library,stage,*revisions)
+        return export_bundle(binary,stage,output)
+
 def unpack(bundle,staging):
     names=set()
     total=0
@@ -94,12 +105,15 @@ def main():
     ex=sub.add_parser("export")
     ex.add_argument("library",type=Path)
     ex.add_argument("output",type=Path)
+    ex.add_argument("--revision",action="append",default=[],help="Select a revision and all ancestors; repeat to include several")
     im=sub.add_parser("import")
     im.add_argument("bundle",type=Path)
     im.add_argument("destination",type=Path)
     a=p.parse_args()
     binary=a.binary.resolve(strict=True)
-    if a.mode=="export":print("Exported",export_bundle(binary,a.library,a.output),"objects and revision files")
+    if a.mode=="export":
+        count=export_selected(binary,a.library,a.output,a.revision) if a.revision else export_bundle(binary,a.library,a.output)
+        print("Exported",count,"objects and revision files")
     else:print(import_bundle(binary,a.bundle,a.destination))
 if __name__=="__main__":
     main()
