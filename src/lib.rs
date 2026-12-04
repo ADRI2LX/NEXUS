@@ -1,3 +1,4 @@
+pub mod reader;
 pub mod attachments;
 pub mod claims;
 pub mod catalog;
