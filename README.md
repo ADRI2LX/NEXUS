@@ -145,3 +145,6 @@ Run python3 tools/start_local.py to compile a release binary and start the loopb
 
 ## v0.22: protected signing keys
 Use nexus keygen-protected author.key to generate a password-protected signing key. Publish, publish-attachment and meta-publish prompt interactively when opening a protected key. Argon2id uses 64 MiB, three iterations and one lane; XChaCha20-Poly1305 authenticates the envelope header. Raw legacy keys remain supported and are not automatically migrated. Keep keys and backups private; there is no passphrase recovery. This protects signing keys at rest, not the entire library, and is not an independent cryptographic audit.
+
+## v0.23: offline translation and media inspection
+Run python3 tools/translate.py --source fr --target sw Merci. The small editable example phrasebook is exact normalized phrase lookup, not fluent translation; unknown phrases abstain. Optional --engine argos uses separately installed Argos Translate packages and language models, with no automatic downloads. Run python3 tools/media.py image.png for local image dimensions and format (requires Pillow), or add --ocr --language fra with separately installed Tesseract and language data. OCR is optional and not a visual reasoning model. Untrusted media should be processed under external process isolation. No bundled models or automatic cloud calls.

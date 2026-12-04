@@ -1,0 +1,68 @@
+[
+  {
+    "source": "en",
+    "target": "fr",
+    "text": "Good morning",
+    "translation": "Bonjour"
+  },
+  {
+    "source": "fr",
+    "target": "en",
+    "text": "Bonjour",
+    "translation": "Hello"
+  },
+  {
+    "source": "en",
+    "target": "fr",
+    "text": "Thank you",
+    "translation": "Merci"
+  },
+  {
+    "source": "fr",
+    "target": "en",
+    "text": "Merci",
+    "translation": "Thank you"
+  },
+  {
+    "source": "fr",
+    "target": "sw",
+    "text": "Merci",
+    "translation": "Asante"
+  },
+  {
+    "source": "sw",
+    "target": "fr",
+    "text": "Asante",
+    "translation": "Merci"
+  },
+  {
+    "source": "fr",
+    "target": "sw",
+    "text": "Eau",
+    "translation": "Maji"
+  },
+  {
+    "source": "sw",
+    "target": "fr",
+    "text": "Maji",
+    "translation": "Eau"
+  },
+  {
+    "source": "en",
+    "target": "sw",
+    "text": "Water",
+    "translation": "Maji"
+  },
+  {
+    "source": "fr",
+    "target": "ln",
+    "text": "Merci",
+    "translation": "Matondo"
+  },
+  {
+    "source": "ln",
+    "target": "fr",
+    "text": "Matondo",
+    "translation": "Merci"
+  }
+]

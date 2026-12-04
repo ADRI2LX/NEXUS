@@ -12,6 +12,7 @@ jobs:
       - run: rustup toolchain install stable
       - run: cargo +stable test --all-targets
       - run: cargo +stable check --all-targets
+      - run: python3 -m pip install pillow
       - run: python3 -m unittest discover -s tools -p 'test_*.py'
       - run: cargo +stable run -- verify-wasm examples/verify.wat 42
       - run: python3 tools/tls_smoke.py target/debug/nexus
