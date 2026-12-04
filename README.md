@@ -22,3 +22,17 @@ Keep author.key private and outside any shared folder. It is a raw key, not encr
 On a trusted machine: `cargo run -- serve-public library/objects 127.0.0.1:7878`.
 On the same machine: `cargo run -- pull received 127.0.0.1:7878`.
 Use an explicitly chosen LAN IP on a trusted isolated network to connect two machines. No TLS, authentication, discovery, relay or private sharing yet. Inventory limited to 4096 objects and objects to 64 MiB. Transfer copies only missing objects. For complete signed libraries, copy a staging library over a trusted medium and use sync-history to validate and import it. Search is lexical, not an LLM.
+
+## v0.5: local trust and verification
+```sh
+cargo run -- trust trust.json AUTHOR_FINGERPRINT trusted
+cargo run -- assess library REVISION_ID trust.json
+cargo run -- verify-arithmetic "2 3 + 4 *" 20
+```
+Trust is a manually managed local author policy, not a global reputation score. Evidence reports validate signatures, object integrity and inherited declared sources, not factual accuracy. Arithmetic verification is limited to bounded integer reverse Polish notation; it is not a general sandbox.
+
+For a public library, start two serve-public processes, one for library/objects and one for library/revisions, on separate ports. Then run:
+```sh
+cargo run -- pull-library staging destination 127.0.0.1:7878 127.0.0.1:7879
+```
+Staging retains downloaded objects for incremental transfers; validated revisions are imported parent-first. Do not point staging at the destination or share secrets. Use only on an isolated trusted network until authenticated encryption is implemented. Trust policy files must be locally controlled; concurrent edits are not supported.
