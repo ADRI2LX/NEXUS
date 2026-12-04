@@ -15,7 +15,7 @@ impl History {
         let mut pending = std::collections::BTreeMap::new();
         for id in list(&source.revisions)? {
             let r = source.read(&id)?;
-            if existing.contains(&id) { self.read(&id)?; continue; }
+            if existing.contains(&id) { let local=self.read(&id)?; get(&self.objects,&local.revision.object)?; continue; }
             pending.insert(id,r);
         }
         let mut known=existing;
