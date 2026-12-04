@@ -1,3 +1,4 @@
+pub mod secure_network;
 pub mod sandbox;
 pub mod trust;
 pub mod evidence;
