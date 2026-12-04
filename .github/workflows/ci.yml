@@ -22,6 +22,9 @@ jobs:
       - run: python3 tools/bundle_smoke.py target/debug/nexus
       - run: python3 -m compileall -q tools
       - run: python3 tools/start_local.py --help
+      - run: python3 tools/neural.py train --train examples/learning/train.jsonl --test examples/learning/test.jsonl --output /tmp/nexus-neural.json
+      - run: python3 tools/neural.py predict --model /tmp/nexus-neural.json 'river water'
+      - run: python3 tools/translate.py --source fr --target sw Merci
   portable:
     strategy:
       fail-fast: false
