@@ -38,7 +38,8 @@ def document_html(doc):
     parents="".join('<li><a href="/document?id='+esc(parent)+'">'+esc(parent)+'</a></li>' for parent in doc["parents"] if len(parent)==64 and all(c in "0123456789abcdef" for c in parent))
     return '<p><a href="/">Back</a></p>'+heading+body+"<h3>Declared sources</h3><ul>"+sources+"</ul><h3>Parent revisions</h3><ul>"+parents+"</ul>"
 
-def make_handler(binary, library, model=None, model_registry=None):
+def make_handler(binary, library, model=None, model_registry=None, embedding_index=None, embedding_model=None):
+    if bool(embedding_index)!=bool(embedding_model):raise ValueError("embedding options must be paired")
     registry_root=pathlib.Path(model_registry) if model_registry is not None else pathlib.Path(library).parent/"models"
     def run(*args):
         completed = subprocess.run([str(binary), *args], capture_output=True, timeout=20, check=True, text=True)
@@ -73,7 +74,7 @@ def make_handler(binary, library, model=None, model_registry=None):
                     content=workspace.library(data,q,offset,mode)
                     title="Library"
                 elif route=="/assistant":
-                    content=workspace.assistant_view(q,assistant.answer(binary,library,q,model) if q.strip() else None,model)
+                    content=workspace.assistant_view(q,assistant.answer(binary,library,q,model,embedding_index,embedding_model) if q.strip() else None,model,embedding_model)
                     title="Assistant"
                 elif route=="/verification":
                     fields={k:params[k][0] for k in ("expr","expected") if k in params}
@@ -146,8 +147,10 @@ def main():
     parser.add_argument("--port",type=int,default=8080)
     parser.add_argument("--model",help="Optional installed local Ollama model; no cloud requests")
     parser.add_argument("--model-registry",type=pathlib.Path,help="Local model registry directory")
+    parser.add_argument("--embedding-index",type=pathlib.Path)
+    parser.add_argument("--embedding-model")
     args=parser.parse_args()
-    server=HTTPServer(("127.0.0.1",args.port),make_handler(args.binary.resolve(strict=True),args.library.resolve(),args.model,args.model_registry))
+    server=HTTPServer(("127.0.0.1",args.port),make_handler(args.binary.resolve(strict=True),args.library.resolve(),args.model,args.model_registry,args.embedding_index,args.embedding_model))
     print(f"NEXUS Hub: http://127.0.0.1:{server.server_port}")
     server.serve_forever()
 

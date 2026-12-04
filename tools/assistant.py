@@ -43,10 +43,17 @@ def generate(model, question, sources):
         raise ValueError("invalid model response")
     return answer
 
-def answer(binary,library,question,model=None):
+def answer(binary,library,question,model=None,embedding_index=None,embedding_model=None,previous_questions=None):
     if not question.strip() or len(question)>2000:
         raise ValueError("question must contain 1–2000 characters")
-    sources=retrieve(binary,library,question)
+    if bool(embedding_index)!=bool(embedding_model):raise ValueError("embedding index and model are required together")
+    context=[q[:300] for q in (previous_questions or [])[-2:] if isinstance(q,str)]
+    retrieval_query=(" ".join(context+[question]))[-2000:]
+    if embedding_index:
+        import embeddings
+        hits=embeddings.search(binary,library,embedding_index,embedding_model,retrieval_query)
+        sources=[{"revision_id":h["id"],"title":h["title"][:300],"excerpt":h["excerpt"][:1200]} for h in hits]
+    else:sources=retrieve(binary,library,retrieval_query)
     if not sources:
         return {"mode":"retrieval","answer":"No matching local evidence.","sources":[],"verified":False}
     if model:
@@ -61,14 +68,16 @@ def main():
     parser.add_argument("--binary",required=True,type=pathlib.Path)
     parser.add_argument("--library",required=True,type=pathlib.Path)
     parser.add_argument("--model",help="Optional already installed local Ollama model")
+    parser.add_argument("--embedding-index",type=pathlib.Path)
+    parser.add_argument("--embedding-model")
     parser.add_argument("--memory-db",type=pathlib.Path)
     parser.add_argument("--session")
     parser.add_argument("question")
     args=parser.parse_args()
     if bool(args.memory_db)!=bool(args.session):parser.error("--memory-db and --session must be supplied together")
     library=args.library.resolve()
-    if args.session:memory.history(args.memory_db,library,args.session,1)
-    result=answer(args.binary.resolve(strict=True),library,args.question,args.model)
+    previous=memory.history(args.memory_db,library,args.session,2) if args.session else []
+    result=answer(args.binary.resolve(strict=True),library,args.question,args.model,args.embedding_index,args.embedding_model,[x["question"] for x in previous])
     if args.session:memory.remember(args.memory_db,library,args.session,args.question,result)
     print(json.dumps(result,indent=2,ensure_ascii=False))
 

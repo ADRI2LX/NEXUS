@@ -33,6 +33,15 @@ class AssistantTests(unittest.TestCase):
         self.assertEqual(report["citation_check"]["known"],[known])
         self.assertEqual(report["citation_check"]["unknown"],[unknown])
         self.assertFalse(report["verified"])
+    def test_context_retrieval_and_neural_adapter(self):
+        with patch.object(assistant,"retrieve",return_value=[]) as retrieve:
+            assistant.answer("binary","library","where?",previous_questions=["first","water"])
+            self.assertIn("water where?",retrieve.call_args.args[2])
+        with patch("embeddings.search",return_value=[{"id":"a"*64,"title":"Water","excerpt":"Evidence"}]) as search:
+            result=assistant.answer("binary","library","water",embedding_index="index",embedding_model="local")
+            self.assertEqual(result["sources"][0]["excerpt"],"Evidence")
+            search.assert_called_once()
+        with self.assertRaises(ValueError):assistant.answer("binary","library","water",embedding_index="index")
     def test_template_escapes_query(self):
         rendered=hub.Template(hub.PAGE).substitute(query=hub.html.escape('"><script>',quote=True),content="<p>Safe</p>")
         self.assertNotIn("<script>",rendered)

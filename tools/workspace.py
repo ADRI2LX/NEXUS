@@ -32,9 +32,9 @@ def library(data,q,offset,mode="lexical"):
         if offset+20<data["total"]:body+='<a href="'+url("/library",offset=offset+20)+'">Next →</a>'
         body+='</div>'
     return body
-def assistant_view(q,result,model=None):
+def assistant_view(q,result,model=None,embedding_model=None):
     notice=("Local generation enabled: "+esc(model)+". Generated output is unverified.") if model else "Retrieval mode: no generated answer. Start the hub with --model to enable installed local Ollama generation."
-    body='<h1>Knowledge assistant</h1><div class="notice">'+notice+'</div>'+form(q,"/assistant")
+    body='<h1>Knowledge assistant</h1><div class="notice">'+notice+'</div><p class="muted">Retrieval: '+(esc(embedding_model)+" · neural embeddings" if embedding_model else "local lexical search")+'</p>'+form(q,"/assistant")
     if result is not None:
         body+='<div class="panel"><h2>'+("Generated answer · unverified" if result["mode"]=="local_generation" else "Retrieved evidence")+'</h2><p>'+esc(result["answer"])+'</p></div>'+cards([dict(id=x["revision_id"],title=x["title"],excerpt=x["excerpt"]) for x in result["sources"]])
     if result is not None and result.get("citation_check"):
