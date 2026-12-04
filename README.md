@@ -96,3 +96,10 @@ cargo run -- search-index catalog.sqlite "education sciences"
 cargo run -- verify-quote library REVISION_ID "exact quotation" trust.json
 ```
 The SQLite FTS5 catalog supports token-based ranking and accent-insensitive matching. It is a rebuildable local cache of signed revisions, not authoritative evidence; rebuild it after updates. Only the first 200,000 characters of UTF-8 content are indexed. Non-text files need extraction support. Quotation reports include exact-match status, source revision, byte offset, nearby context and the local author policy. They do not establish factual truth, detect all paraphrases or evaluate omitted context automatically.
+
+## v0.12: controlled offline learning
+```sh
+python3 tools/learning.py train --train examples/learning/train.jsonl --test examples/learning/test.jsonl --output candidate.json
+python3 tools/learning.py predict --model candidate.json "river water"
+```
+The Python standard-library implementation trains a small multinomial naive Bayes text classifier. Training and test datasets use explicit separate JSONL files with text and label fields; normalized duplicates and exact overlap are rejected. Reports record SHA-256 dataset fingerprints, accuracy, balanced accuracy, per-class recall, confusion matrix, majority baseline and abstentions. The model is a candidate, never automatically promoted. Example data are synthetic smoke-test fixtures, not evidence of real-world performance. No LLM is trained or updated by this pipeline.
