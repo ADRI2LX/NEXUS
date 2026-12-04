@@ -151,3 +151,6 @@ Run python3 tools/translate.py --source fr --target sw Merci. The small editable
 
 ## v0.24: neural training from scratch
 Run python3 tools/neural.py train --train examples/learning/train.jsonl --test examples/learning/test.jsonl --output neural.json. Run python3 tools/neural.py predict --model neural.json "river water". This is a small supervised CPU neural network with a 16-unit tanh hidden layer, softmax, backpropagation, deterministic initialization and a separate test set. It reports initial/final loss, accuracy, baseline, confusion matrix and dataset SHA-256. No automatic model promotion. The sample dataset is synthetic and tiny; the classifier is not an LLM or a general intelligence model. Inputs, vocabulary, epochs and class count are bounded.
+
+## v0.25: translation workspace and local privacy
+The browser includes Translate, an offline phrasebook interface that returns unavailable for unknown phrases. HTTP request logging is disabled and a no-referrer policy is sent. Browser history may still retain GET queries; do not enter sensitive data. No neural translation is automatically enabled in the web interface. The browser still binds to loopback and remains read-only.

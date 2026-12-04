@@ -56,6 +56,10 @@ def main(binary):
                 assert headers.get("Content-Security-Policy")
                 status,body,_=request("/provenance?id="+revision)
                 assert status==200 and "Provenance graph" in body and "Water lesson" in body
+                status,body,_=request("/translate?source=fr&target=sw&text=Merci")
+                assert status==200 and "Asante" in body
+                status,body,_=request("/translate?source=fr&target=sw&text=unknown")
+                assert status==200 and "Phrase unavailable" in body
                 assert request("/document?id=bad")[0]==400
                 assert request("/",host="untrusted.invalid")[0]==403
             finally:

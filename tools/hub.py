@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlsplit, parse_qs
 import workspace
 import assistant
+import translate
 
 PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -45,6 +46,9 @@ def make_handler(binary, library, model=None):
         p=subprocess.run([str(binary),*args],capture_output=True,text=True,timeout=30)
         return json.loads(p.stdout)
     class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            # Avoid recording query strings, document IDs or local model questions.
+            return
         def do_GET(self):
             if self.headers.get("Host") not in {f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"}:
                 self.send_error(403)
@@ -82,6 +86,18 @@ def make_handler(binary, library, model=None):
                 elif route=="/integrity":
                     content=workspace.integrity(report("audit",str(library)))
                     title="Integrity"
+                elif route=="/translate":
+                    fields={k:params[k][0] for k in ("source","target","text") if k in params}
+                    result=None
+                    error=None
+                    if fields:
+                        try:
+                            book=translate.load(pathlib.Path(__file__).resolve().parent.parent/"examples"/"phrasebook.json")
+                            result=translate.translate(book,fields.get("text",""),fields.get("source","fr"),fields.get("target","sw"))
+                        except (ValueError,OSError):
+                            error="Invalid request or phrasebook unavailable."
+                    content=workspace.translation_view(fields,result,error)
+                    title="Translate"
                 elif route=="/network":
                     content=workspace.network()
                     title="Network"
@@ -108,6 +124,7 @@ def make_handler(binary, library, model=None):
             self.send_header("Content-Type","text/html; charset=utf-8")
             self.send_header("Content-Length",str(len(body)))
             self.send_header("Cache-Control","no-store")
+            self.send_header("Referrer-Policy","no-referrer")
             self.send_header("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
             self.send_header("X-Content-Type-Options","nosniff")
             self.end_headers()
