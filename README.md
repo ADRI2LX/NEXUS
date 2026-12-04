@@ -53,3 +53,11 @@ python3 tools/assistant.py --binary target/debug/nexus --library library "water"
 python3 tools/assistant.py --binary target/debug/nexus --library library --model MODEL_NAME "water"
 ```
 Without a model the tool returns matching excerpts and revision IDs. With an already installed local Ollama model it generates an explicitly unverified answer using those excerpts. No model is bundled, downloaded or trained automatically; the user controls model choice and installation. The model endpoint is fixed to loopback; no automatic tool execution. Prompt injection remains a risk for generated responses. See docs/security.md.
+
+## v0.8: mutual TLS network
+Use a private CA and separate server/client certificates (server certificate needs a matching DNS/IP SAN; client certificate needs clientAuth). Store private keys outside the repository. Never share the CA private key.
+```sh
+cargo run -- serve-tls library/objects 127.0.0.1:7878 ca.pem server.pem server.key
+cargo run -- pull-tls received 127.0.0.1:7878 localhost ca.pem client.pem client.key
+```
+The TLS path requires both peers to authenticate with certificates signed by the configured CA. All authenticated clients can read the selected store. Certificate issuance and revocation management remain external; do not use this for confidential production workloads without an audit. Legacy serve-public/pull remain explicitly unencrypted. Run the ephemeral certificate smoke test using OpenSSL: python3 tools/tls_smoke.py target/debug/nexus.
