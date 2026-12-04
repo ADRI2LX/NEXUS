@@ -1,3 +1,6 @@
+pub mod trust;
+pub mod evidence;
+pub mod verify;
 pub mod network;
 pub mod identity;
 pub mod search;
