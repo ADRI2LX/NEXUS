@@ -4,6 +4,7 @@ import html
 import json
 import pathlib
 import subprocess
+from string import Template
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlsplit, parse_qs
 
@@ -18,8 +19,8 @@ input{flex:1;min-width:0;background:#182638;color:#fff}button{background:#a5e4d4
 article{border:1px solid #35445a;border-radius:12px;padding:18px;margin:14px 0;overflow-wrap:anywhere}
 small{color:#a6b6c7}a{color:#a5e4d4}pre{white-space:pre-wrap;overflow-wrap:anywhere}
 </style></head><body><main><h1>NEXUS</h1><p>Offline knowledge library · signed revisions · local search</p>
-<form action="/" method="get"><input name="q" maxlength="200" placeholder="Search local knowledge" value="{query}"><button>Search</button></form>
-{content}<p><small>Signatures validate authorship relative to keys, not factual truth.</small></p></main></body></html>"""
+<form action="/" method="get"><input name="q" maxlength="200" placeholder="Search local knowledge" value="$query"><button>Search</button></form>
+$content<p><small>Signatures validate authorship relative to keys, not factual truth.</small></p></main></body></html>"""
 
 def make_handler(binary, library):
     def run(*args):
@@ -49,7 +50,7 @@ def make_handler(binary, library):
                 else:
                     self.send_error(404)
                     return
-                body=PAGE.replace("{query}",html.escape(q,quote=True)).replace("{content}",content).encode()
+                body=Template(PAGE).substitute(query=html.escape(q,quote=True),content=content).encode()
             except (OSError,ValueError,subprocess.SubprocessError):
                 self.send_error(503,"Local library unavailable")
                 return
