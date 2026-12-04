@@ -88,3 +88,11 @@ cargo run -- meta-view library HEAD_A HEAD_B
 cargo run -- audit library
 ```
 Multiple concurrent values survive until a subsequent signed patch references all relevant heads and resolves the field. JSON null represents deletion, not physical erasure. This is a causal multi-value register for metadata, not collaborative rich text or a general CRDT editor. Patches are limited to 1 MiB and a materialization to 512 revisions. Audit checks stored hashes, signatures and direct references; its unreferenced object count is informational, not permission to delete (raw chunks may still be needed).
+
+## v0.11: full-text catalog and quotation evidence
+```sh
+cargo run -- index library catalog.sqlite
+cargo run -- search-index catalog.sqlite "education sciences"
+cargo run -- verify-quote library REVISION_ID "exact quotation" trust.json
+```
+The SQLite FTS5 catalog supports token-based ranking and accent-insensitive matching. It is a rebuildable local cache of signed revisions, not authoritative evidence; rebuild it after updates. Only the first 200,000 characters of UTF-8 content are indexed. Non-text files need extraction support. Quotation reports include exact-match status, source revision, byte offset, nearby context and the local author policy. They do not establish factual truth, detect all paraphrases or evaluate omitted context automatically.
