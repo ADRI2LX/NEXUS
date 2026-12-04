@@ -54,6 +54,8 @@ def main(binary):
                 assert status==200 and "Water and science" in body and "&lt;script&gt;" in body
                 assert "<script>" not in body and "https://example.org" in body
                 assert headers.get("Content-Security-Policy")
+                status,body,_=request("/provenance?id="+revision)
+                assert status==200 and "Provenance graph" in body and "Water lesson" in body
                 assert request("/document?id=bad")[0]==400
                 assert request("/",host="untrusted.invalid")[0]==403
             finally:

@@ -139,3 +139,6 @@ Use nexus trace LIB REVISION to list signed ancestry nodes, links and repeated d
 
 ## v0.20: provenance workspace and opt-in local generation
 Open a document and choose Trace provenance. Start the local hub with --model MODEL_NAME to enable generation through the previously installed Ollama service at 127.0.0.1:11434. The default remains retrieval-only. No model is automatically installed or downloaded. Answers remain unverified; the assistant JSON report detects full revision IDs outside the retrieved source set, but cannot establish entailment or factual truth. The browser remains loopback-only.
+
+## v0.21: simplified local launch
+Run python3 tools/start_local.py to compile a release binary and start the loopback workspace, or pass --binary PATH to use an existing build. The library defaults to ~/.nexus/library. See docs/android.md for experimental Termux instructions. No native APK or physical Android validation yet. Optional local model requests and search terms are not sent to a cloud service by NEXUS, but browser GET history may retain questions; avoid entering sensitive information in the browser.

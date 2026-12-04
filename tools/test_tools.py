@@ -24,6 +24,15 @@ class AssistantTests(unittest.TestCase):
             result=assistant.answer("binary","library","water","local")
         self.assertEqual(result["answer"],"Generated")
         self.assertFalse(result["verified"])
+    def test_generated_unknown_citation(self):
+        known="a"*64
+        unknown="f"*64
+        sources=[{"revision_id":known,"title":"Lesson","excerpt":"Water"}]
+        with patch.object(assistant,"retrieve",return_value=sources),patch.object(assistant,"generate",return_value=known+" "+unknown):
+            report=assistant.answer("binary","library","water","local")
+        self.assertEqual(report["citation_check"]["known"],[known])
+        self.assertEqual(report["citation_check"]["unknown"],[unknown])
+        self.assertFalse(report["verified"])
     def test_template_escapes_query(self):
         rendered=hub.Template(hub.PAGE).substitute(query=hub.html.escape('"><script>',quote=True),content="<p>Safe</p>")
         self.assertNotIn("<script>",rendered)
