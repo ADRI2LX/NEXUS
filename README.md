@@ -61,3 +61,16 @@ cargo run -- serve-tls library/objects 127.0.0.1:7878 ca.pem server.pem server.k
 cargo run -- pull-tls received 127.0.0.1:7878 localhost ca.pem client.pem client.key
 ```
 The TLS path requires both peers to authenticate with certificates signed by the configured CA. All authenticated clients can read the selected store. Certificate issuance and revocation management remain external; do not use this for confidential production workloads without an audit. Legacy serve-public/pull remain explicitly unencrypted. Run the ephemeral certificate smoke test using OpenSSL: python3 tools/tls_smoke.py target/debug/nexus.
+
+## v0.9: large raw objects and encrypted library import
+```sh
+cargo run -- add-large store video.mp4
+cargo run -- extract-large store MANIFEST_ID restored.mp4
+```
+Large files are streamed in 4 MiB chunks with a content-addressed manifest and complete-file digest. Up to 4095 chunks per file (roughly 16 GiB); the existing network inventory limit of 4096 objects can be reached sooner for a library with other content. Extraction is no-overwrite and verified before publication. This is raw-store support, not yet integrated with signed revision dependency tracking or media playback.
+
+To import a signed library over mutual TLS, start two serve-tls processes for objects and revisions and use:
+```sh
+cargo run -- pull-library-tls staging destination 127.0.0.1:7878 127.0.0.1:7879 localhost ca.pem client.pem client.key
+```
+The two servers must use certificates matching the supplied server name. Staging and destination must be separate paths.
