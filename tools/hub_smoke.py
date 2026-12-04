@@ -8,6 +8,7 @@ import urllib.request
 import urllib.error
 from http.server import HTTPServer
 import hub
+import sdk
 
 def main(binary):
     binary=pathlib.Path(binary).resolve(strict=True)
@@ -64,6 +65,16 @@ def main(binary):
                 assert status==200 and "TF-IDF vector search" in body and "Water lesson" in body
                 status,body,_=request("/models")
                 assert status==200 and "AI model registry" in body and "No registered models" in body
+                client=sdk.Client(server.server_port)
+                assert client.version()["api_version"]==1
+                assert client.browse()["total"]==1
+                assert client.search("water")[0]["id"]==revision
+                assert client.document(revision)["title"]=="Water lesson"
+                assert client.provenance(revision)["root"]==revision
+                assert not client.audit()["issues"]
+                assert request("/api/v1/document?id=bad")[0]==400
+                assert request("/api/v1/browse?limit=101")[0]==400
+                assert request("/api/v1/missing")[0]==404
                 assert request("/document?id=bad")[0]==400
                 assert request("/",host="untrusted.invalid")[0]==403
             finally:

@@ -11,6 +11,7 @@ import workspace
 import assistant
 import translate
 import registry
+import api
 
 PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -52,12 +53,42 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
         def log_message(self, format, *args):
             # Avoid recording query strings, document IDs or local model questions.
             return
+        def api_response(self,status,payload):
+            body=json.dumps(payload,ensure_ascii=False,allow_nan=False).encode("utf-8")
+            if len(body)>8*1024*1024:
+                status=413
+                body=b'{"error":"response exceeds API limit"}'
+            self.send_response(status)
+            self.send_header("Content-Type","application/json; charset=utf-8")
+            self.send_header("Content-Length",str(len(body)))
+            self.send_header("Cache-Control","no-store")
+            self.send_header("Referrer-Policy","no-referrer")
+            self.send_header("X-Content-Type-Options","nosniff")
+            self.send_header("Content-Security-Policy","default-src 'none'; frame-ancestors 'none'")
+            self.end_headers()
+            self.wfile.write(body)
         def do_GET(self):
             if self.headers.get("Host") not in {f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"}:
                 self.send_error(403)
                 return
             parsed=urlsplit(self.path)
-            params=parse_qs(parsed.query)
+            if len(self.path)>16384:
+                self.send_error(414)
+                return
+            try:params=parse_qs(parsed.query,max_num_fields=32)
+            except ValueError:
+                self.send_error(400)
+                return
+            if parsed.path.startswith("/api/"):
+                if self.headers.get("Sec-Fetch-Site")=="cross-site":
+                    self.api_response(403,{"error":"cross-site access denied"})
+                    return
+                try:payload=api.dispatch(parsed.path,params,run,report,library,version)
+                except api.BadRequest as e:self.api_response(400,{"error":str(e)})
+                except KeyError:self.api_response(404,{"error":"unknown API endpoint"})
+                except (OSError,ValueError,subprocess.SubprocessError):self.api_response(503,{"error":"local engine unavailable"})
+                else:self.api_response(200,payload)
+                return
             q=params.get("q",[""])[0][:200]
             try:
                 route=parsed.path
