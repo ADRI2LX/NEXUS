@@ -1,3 +1,4 @@
+pub mod library;
 pub mod reader;
 pub mod attachments;
 pub mod claims;
