@@ -36,3 +36,8 @@ __pycache__/
 *.pem
 *.csr
 *.srl
+
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
