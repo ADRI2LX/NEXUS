@@ -68,6 +68,16 @@ fn main()->io::Result<()>{
             let signed=SignedRevision::sign(Revision{title:title.clone(),object,parents,sources},&identity::load(Path::new(key))?);
             println!("{}",h.append(&signed)?);
         },
+        [_,cmd,root,key,title,file,parents @ ..] if cmd=="meta-publish"=>{
+            let patch: nexus::collaboration::Patch=serde_json::from_slice(&read_file(file)?).map_err(io::Error::other)?;
+            println!("{}",nexus::collaboration::publish(&history(root)?,&identity::load(Path::new(key))?,title.clone(),parents.to_vec(),patch)?);
+        },
+        [_,cmd,root,heads @ ..] if cmd=="meta-view"&&!heads.is_empty()=>json(&nexus::collaboration::materialize(&history(root)?,heads)?)?,
+        [_,cmd,root] if cmd=="audit"=>{
+            let report=nexus::audit::inspect(&history(root)?)?;
+            json(&report)?;
+            if !report.issues.is_empty(){return Err(err("audit detected problems"));}
+        },
         [_,cmd,root,id] if cmd=="inspect"=>json(&history(root)?.read(id)?)?,
         [_,cmd,root] if cmd=="heads"=>json(&history(root)?.heads()?)?,
         [_,cmd,root,query] if cmd=="search"=>json(&search::search(&history(root)?,query,20)?)?,
@@ -108,7 +118,7 @@ fn main()->io::Result<()>{
             network::serve(TcpListener::bind(addr(ip)?)?,Path::new(root))?;
         },
         [_,cmd,root,ip] if cmd=="pull"=>println!("Copied {} objects",network::pull(addr(ip)?,Path::new(root))?),
-        _=>return Err(err("Usage: nexus add-large STORE FILE | extract-large STORE ID FILE | pull-library-tls STAGING DEST OBJECTS_ADDR REVISIONS_ADDR SERVER_NAME CA CERT KEY | add STORE FILE | list STORE | sync SOURCE DEST | keygen KEY | publish LIB KEY TITLE FILE [--parent ID] [--source URL] | inspect LIB ID | heads LIB | search LIB QUERY | sync-history SOURCE DEST | trust POLICY AUTHOR STATUS | assess LIB ID POLICY | verify-wasm FILE EXPECTED | verify-arithmetic EXPR EXPECTED | pull-library STAGING DEST OBJECTS_ADDR REVISIONS_ADDR | serve-tls STORE IP:PORT CA CERT KEY | pull-tls STORE IP:PORT SERVER_NAME CA CERT KEY | serve-public STORE IP:PORT | pull STORE IP:PORT")),
+        _=>return Err(err("Usage: nexus meta-publish LIB KEY TITLE PATCH [PARENT ...] | meta-view LIB HEAD ... | audit LIB | add-large STORE FILE | extract-large STORE ID FILE | pull-library-tls STAGING DEST OBJECTS_ADDR REVISIONS_ADDR SERVER_NAME CA CERT KEY | add STORE FILE | list STORE | sync SOURCE DEST | keygen KEY | publish LIB KEY TITLE FILE [--parent ID] [--source URL] | inspect LIB ID | heads LIB | search LIB QUERY | sync-history SOURCE DEST | trust POLICY AUTHOR STATUS | assess LIB ID POLICY | verify-wasm FILE EXPECTED | verify-arithmetic EXPR EXPECTED | pull-library STAGING DEST OBJECTS_ADDR REVISIONS_ADDR | serve-tls STORE IP:PORT CA CERT KEY | pull-tls STORE IP:PORT SERVER_NAME CA CERT KEY | serve-public STORE IP:PORT | pull STORE IP:PORT")),
     }
     Ok(())
 }
