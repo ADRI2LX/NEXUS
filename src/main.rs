@@ -78,6 +78,9 @@ fn main()->io::Result<()>{
             json(&report)?;
             if !report.issues.is_empty(){return Err(err("audit detected problems"));}
         },
+        [_,cmd,root,index] if cmd=="index"=>println!("Indexed {} revisions",nexus::catalog::rebuild(&history(root)?,Path::new(index))?),
+        [_,cmd,index,query] if cmd=="search-index"=>json(&nexus::catalog::search(Path::new(index),query,20)?)?,
+        [_,cmd,root,id,quote,policy] if cmd=="verify-quote"=>json(&nexus::claims::verify_quote(&history(root)?,id,quote,&nexus::trust::TrustStore::load(Path::new(policy))?)?)?,
         [_,cmd,root,id] if cmd=="inspect"=>json(&history(root)?.read(id)?)?,
         [_,cmd,root] if cmd=="heads"=>json(&history(root)?.heads()?)?,
         [_,cmd,root,query] if cmd=="search"=>json(&search::search(&history(root)?,query,20)?)?,
@@ -118,7 +121,7 @@ fn main()->io::Result<()>{
             network::serve(TcpListener::bind(addr(ip)?)?,Path::new(root))?;
         },
         [_,cmd,root,ip] if cmd=="pull"=>println!("Copied {} objects",network::pull(addr(ip)?,Path::new(root))?),
-        _=>return Err(err("Usage: nexus meta-publish LIB KEY TITLE PATCH [PARENT ...] | meta-view LIB HEAD ... | audit LIB | add-large STORE FILE | extract-large STORE ID FILE | pull-library-tls STAGING DEST OBJECTS_ADDR REVISIONS_ADDR SERVER_NAME CA CERT KEY | add STORE FILE | list STORE | sync SOURCE DEST | keygen KEY | publish LIB KEY TITLE FILE [--parent ID] [--source URL] | inspect LIB ID | heads LIB | search LIB QUERY | sync-history SOURCE DEST | trust POLICY AUTHOR STATUS | assess LIB ID POLICY | verify-wasm FILE EXPECTED | verify-arithmetic EXPR EXPECTED | pull-library STAGING DEST OBJECTS_ADDR REVISIONS_ADDR | serve-tls STORE IP:PORT CA CERT KEY | pull-tls STORE IP:PORT SERVER_NAME CA CERT KEY | serve-public STORE IP:PORT | pull STORE IP:PORT")),
+        _=>return Err(err("Usage: nexus index LIB DB | search-index DB QUERY | verify-quote LIB REVISION QUOTE POLICY | meta-publish LIB KEY TITLE PATCH [PARENT ...] | meta-view LIB HEAD ... | audit LIB | add-large STORE FILE | extract-large STORE ID FILE | pull-library-tls STAGING DEST OBJECTS_ADDR REVISIONS_ADDR SERVER_NAME CA CERT KEY | add STORE FILE | list STORE | sync SOURCE DEST | keygen KEY | publish LIB KEY TITLE FILE [--parent ID] [--source URL] | inspect LIB ID | heads LIB | search LIB QUERY | sync-history SOURCE DEST | trust POLICY AUTHOR STATUS | assess LIB ID POLICY | verify-wasm FILE EXPECTED | verify-arithmetic EXPR EXPECTED | pull-library STAGING DEST OBJECTS_ADDR REVISIONS_ADDR | serve-tls STORE IP:PORT CA CERT KEY | pull-tls STORE IP:PORT SERVER_NAME CA CERT KEY | serve-public STORE IP:PORT | pull STORE IP:PORT")),
     }
     Ok(())
 }
