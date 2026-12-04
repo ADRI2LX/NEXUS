@@ -208,3 +208,6 @@ Use nexus plan-exchange SOURCE DEST REVISION... to preview a parent-closed selec
 
 ## v0.43: selective portable bundles
 Use python3 tools/bundle.py --binary target/debug/nexus export library selected.zip --revision REVISION_ID (repeat the flag for several revisions). A separate temporary library receives only the selected parent-closed history and verified attachment dependencies before the existing archive exporter runs. Review ancestors before sharing; they may contain private material. The archive is not encrypted unless explicitly processed with encrypt-backup. Temporary staging consumes additional disk space. The end-to-end smoke test verifies that an unrelated signed branch is excluded and the selected archive imports idempotently.
+
+## v0.44: signed reproducible arithmetic
+Use nexus publish-experiment LIB KEY TITLE "12 3 / 2 +" 6 to publish a signed, versioned integer computation. Use nexus reproduce LIB REVISION to recompute the result from the verified revision and object; mismatches produce a JSON report and nonzero exit. Experiments can travel in selected bundles and be reproduced after import. The current verifier handles bounded i64 reverse Polish arithmetic only, not general scientific simulations or factual premises. Signed assertions can still be wrong; the reproduction report distinguishes this.

@@ -1,3 +1,4 @@
+pub mod experiment;
 pub mod exchange;
 pub mod backup;
 pub mod vector;
