@@ -160,3 +160,6 @@ Register evaluated classifiers with python3 tools/registry.py --root models regi
 
 ## v0.27: token-aware retrieval
 The default lexical search now folds case and accents, splits words on punctuation, removes common French/English question words when other terms exist, ranks coverage and returns excerpts near matching words. It does not match arbitrary substrings or search binary attachment manifests. Text scanning is limited to 200,000 characters per revision. This is lexical retrieval, not embeddings or semantic reasoning.
+
+## v0.28: bounded transfer sessions
+Both TCP and TLS object transfer reject duplicate requests in the same session and limit total object payload to 2 GiB per connection. The client also enforces the remaining byte budget before allocating a received frame. On interruption or budget exhaustion, already verified objects remain stored; rerun the pull command to resume missing objects. The existing 4096-ID inventory limit remains. This is not a global disk quota, full denial-of-service defense, or multi-peer scheduling.

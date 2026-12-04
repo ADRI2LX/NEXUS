@@ -1,8 +1,13 @@
-//! Explicit public-store LAN transport. No encryption or peer authentication yet.
+//! Shared bounded object transfer protocol for public TCP and mutually authenticated TLS.
 use crate::{get, put, list, invalid, valid_id, MAX_OBJECT_BYTES};
 use std::{io::{self, Read, Write}, net::{TcpListener,TcpStream,SocketAddr}, path::Path, time::Duration, collections::BTreeSet};
 const MAGIC: &[u8;8] = b"NEXUS004";
 const MAX_IDS: usize = 4096;
+const SESSION_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+fn debit(remaining: &mut u64, size: usize) -> io::Result<()> {
+    *remaining=remaining.checked_sub(size as u64).ok_or_else(||invalid("session byte budget exceeded; retry to resume"))?;
+    Ok(())
+}
 pub(crate) fn configure(s: &TcpStream) -> io::Result<()> {
     s.set_read_timeout(Some(Duration::from_secs(10)))?;
     s.set_write_timeout(Some(Duration::from_secs(10)))
@@ -32,14 +37,17 @@ pub(crate) fn serve_protocol<S:Read+Write>(s:&mut S,root:&Path)->io::Result<()> 
     if &magic != MAGIC { return Err(invalid("unknown protocol")); }
     let ids = list(root)?;
     if ids.len() > MAX_IDS { return Err(invalid("inventory too large")); }
-    let allowed: BTreeSet<_> = ids.iter().cloned().collect();
+    let mut allowed: BTreeSet<_> = ids.iter().cloned().collect();
+    let mut remaining=SESSION_BYTES;
     send(s, &serde_json::to_vec(&ids).map_err(io::Error::other)?)?;
     for _ in 0..=MAX_IDS {
         let cmd = recv(s, 64)?;
         if cmd.is_empty() { return Ok(()); }
         let id = std::str::from_utf8(&cmd).map_err(io::Error::other)?;
-        if !allowed.contains(id) { return Err(invalid("unknown object")); }
-        send(s, &get(root,id)?)?;
+        if !allowed.remove(id) { return Err(invalid("unknown or repeated object request")); }
+        let data=get(root,id)?;
+        debit(&mut remaining,data.len())?;
+        send(s,&data)?;
     }
     Err(invalid("request limit"))
 }
@@ -65,10 +73,12 @@ pub(crate) fn pull_protocol<S:Read+Write>(s:&mut S,root:&Path)->io::Result<usize
         return Err(invalid("invalid inventory"));
     }
     let mut count=0;
+    let mut remaining=SESSION_BYTES;
     for id in ids {
         if local.contains(&id) { continue; }
         send(s,id.as_bytes())?;
-        let data=recv(s,MAX_OBJECT_BYTES)?;
+        let data=recv(s,MAX_OBJECT_BYTES.min(remaining as usize))?;
+        debit(&mut remaining,data.len())?;
         if blake3::hash(&data).to_hex().as_str()!=id { return Err(invalid("peer sent corrupt object")); }
         put(root,&data)?;
         count+=1;
@@ -79,6 +89,35 @@ pub(crate) fn pull_protocol<S:Read+Write>(s:&mut S,root:&Path)->io::Result<usize
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn budget_is_bounded(){
+        let mut remaining=10;
+        debit(&mut remaining,8).unwrap();
+        assert_eq!(remaining,2);
+        assert!(debit(&mut remaining,3).is_err());
+        assert_eq!(remaining,2);
+    }
+    #[test]
+    fn repeated_requests_rejected(){
+        let t=tempfile::tempdir().unwrap();
+        let root=t.path().join("objects");
+        let id=put(&root,b"sample").unwrap();
+        let listener=TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr=listener.local_addr().unwrap();
+        let worker=std::thread::spawn(move||{
+            let result=serve_session(listener.accept().unwrap().0,&root);
+            assert!(result.is_err());
+        });
+        let mut client=TcpStream::connect(addr).unwrap();
+        configure(&client).unwrap();
+        client.write_all(MAGIC).unwrap();
+        recv(&mut client,1024).unwrap();
+        send(&mut client,id.as_bytes()).unwrap();
+        assert_eq!(recv(&mut client,1024).unwrap(),b"sample");
+        send(&mut client,id.as_bytes()).unwrap();
+        assert!(recv(&mut client,1024).is_err());
+        worker.join().unwrap();
+    }
     #[test]
     fn loopback_incremental() {
         let t=tempfile::tempdir().unwrap();
