@@ -1,3 +1,5 @@
+pub mod collaboration;
+pub mod audit;
 pub mod chunks;
 pub mod secure_network;
 pub mod sandbox;
