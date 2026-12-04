@@ -41,3 +41,6 @@ __pycache__/
 *.sqlite-journal
 *.sqlite-wal
 *.sqlite-shm
+
+/candidate.json
+/models/
