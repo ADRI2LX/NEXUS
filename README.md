@@ -142,3 +142,6 @@ Open a document and choose Trace provenance. Start the local hub with --model MO
 
 ## v0.21: simplified local launch
 Run python3 tools/start_local.py to compile a release binary and start the loopback workspace, or pass --binary PATH to use an existing build. The library defaults to ~/.nexus/library. See docs/android.md for experimental Termux instructions. No native APK or physical Android validation yet. Optional local model requests and search terms are not sent to a cloud service by NEXUS, but browser GET history may retain questions; avoid entering sensitive information in the browser.
+
+## v0.22: protected signing keys
+Use nexus keygen-protected author.key to generate a password-protected signing key. Publish, publish-attachment and meta-publish prompt interactively when opening a protected key. Argon2id uses 64 MiB, three iterations and one lane; XChaCha20-Poly1305 authenticates the envelope header. Raw legacy keys remain supported and are not automatically migrated. Keep keys and backups private; there is no passphrase recovery. This protects signing keys at rest, not the entire library, and is not an independent cryptographic audit.

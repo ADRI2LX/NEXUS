@@ -51,9 +51,10 @@ fn main()->io::Result<()>{
         [_,cmd,root,file] if cmd=="add"=>println!("{}",nexus::put(Path::new(root),&read_file(file)?)?),
         [_,cmd,root] if cmd=="list"=>{for id in nexus::list(Path::new(root))?{println!("{id}");}},
         [_,cmd,src,dst] if cmd=="sync"=>println!("Copied {} objects",nexus::sync(Path::new(src),Path::new(dst))?),
+        [_,cmd,key] if cmd=="keygen-protected"=>println!("{}",identity::fingerprint(&nexus::keyvault::generate_protected(Path::new(key))?)),
         [_,cmd,key] if cmd=="keygen"=>println!("{}",identity::fingerprint(&identity::generate(Path::new(key))?)),
         [_,cmd,root,key,title,file,parents @ ..] if cmd=="publish-attachment"=>{
-            println!("{}",nexus::attachments::publish(&history(root)?,&identity::load(Path::new(key))?,title.clone(),Path::new(file),parents.to_vec())?);
+            println!("{}",nexus::attachments::publish(&history(root)?,&nexus::keyvault::load_interactive(Path::new(key))?,title.clone(),Path::new(file),parents.to_vec())?);
         },
         [_,cmd,root,id,file] if cmd=="extract-attachment"=>nexus::attachments::extract(&history(root)?,id,Path::new(file))?,
         [_,cmd,root,key,title,file,rest @ ..] if cmd=="publish"=>{
@@ -69,12 +70,12 @@ fn main()->io::Result<()>{
                 }
             }
             let object=nexus::put(&h.objects,&read_file(file)?)?;
-            let signed=SignedRevision::sign(Revision{title:title.clone(),object,parents,sources},&identity::load(Path::new(key))?);
+            let signed=SignedRevision::sign(Revision{title:title.clone(),object,parents,sources},&nexus::keyvault::load_interactive(Path::new(key))?);
             println!("{}",h.append(&signed)?);
         },
         [_,cmd,root,key,title,file,parents @ ..] if cmd=="meta-publish"=>{
             let patch: nexus::collaboration::Patch=serde_json::from_slice(&read_file(file)?).map_err(io::Error::other)?;
-            println!("{}",nexus::collaboration::publish(&history(root)?,&identity::load(Path::new(key))?,title.clone(),parents.to_vec(),patch)?);
+            println!("{}",nexus::collaboration::publish(&history(root)?,&nexus::keyvault::load_interactive(Path::new(key))?,title.clone(),parents.to_vec(),patch)?);
         },
         [_,cmd,root,heads @ ..] if cmd=="meta-view"&&!heads.is_empty()=>json(&nexus::collaboration::materialize(&history(root)?,heads)?)?,
         [_,cmd,root] if cmd=="audit"=>{
@@ -129,7 +130,7 @@ fn main()->io::Result<()>{
             network::serve(TcpListener::bind(addr(ip)?)?,Path::new(root))?;
         },
         [_,cmd,root,ip] if cmd=="pull"=>println!("Copied {} objects",network::pull(addr(ip)?,Path::new(root))?),
-        _=>return Err(err("Usage: nexus trace LIB REVISION | version | browse LIB OFFSET LIMIT | read-document LIB REVISION | publish-attachment LIB KEY TITLE FILE [PARENT ...] | extract-attachment LIB REVISION FILE | index LIB DB | search-index DB QUERY | verify-quote LIB REVISION QUOTE POLICY | meta-publish LIB KEY TITLE PATCH [PARENT ...] | meta-view LIB HEAD ... | audit LIB | add-large STORE FILE | extract-large STORE ID FILE | pull-library-tls STAGING DEST OBJECTS_ADDR REVISIONS_ADDR SERVER_NAME CA CERT KEY | add STORE FILE | list STORE | sync SOURCE DEST | keygen KEY | publish LIB KEY TITLE FILE [--parent ID] [--source URL] | inspect LIB ID | heads LIB | search LIB QUERY | sync-history SOURCE DEST | trust POLICY AUTHOR STATUS | assess LIB ID POLICY | verify-wasm FILE EXPECTED | verify-arithmetic EXPR EXPECTED | pull-library STAGING DEST OBJECTS_ADDR REVISIONS_ADDR | serve-tls STORE IP:PORT CA CERT KEY | pull-tls STORE IP:PORT SERVER_NAME CA CERT KEY | serve-public STORE IP:PORT | pull STORE IP:PORT")),
+        _=>return Err(err("Usage: nexus trace LIB REVISION | version | browse LIB OFFSET LIMIT | read-document LIB REVISION | publish-attachment LIB KEY TITLE FILE [PARENT ...] | extract-attachment LIB REVISION FILE | index LIB DB | search-index DB QUERY | verify-quote LIB REVISION QUOTE POLICY | meta-publish LIB KEY TITLE PATCH [PARENT ...] | meta-view LIB HEAD ... | audit LIB | add-large STORE FILE | extract-large STORE ID FILE | pull-library-tls STAGING DEST OBJECTS_ADDR REVISIONS_ADDR SERVER_NAME CA CERT KEY | add STORE FILE | list STORE | sync SOURCE DEST | keygen-protected KEY | keygen KEY | publish LIB KEY TITLE FILE [--parent ID] [--source URL] | inspect LIB ID | heads LIB | search LIB QUERY | sync-history SOURCE DEST | trust POLICY AUTHOR STATUS | assess LIB ID POLICY | verify-wasm FILE EXPECTED | verify-arithmetic EXPR EXPECTED | pull-library STAGING DEST OBJECTS_ADDR REVISIONS_ADDR | serve-tls STORE IP:PORT CA CERT KEY | pull-tls STORE IP:PORT SERVER_NAME CA CERT KEY | serve-public STORE IP:PORT | pull STORE IP:PORT")),
     }
     Ok(())
 }
