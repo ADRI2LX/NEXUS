@@ -8,6 +8,23 @@ fn history(root:&str)->io::Result<History>{
     fs::create_dir_all(&h.revisions)?;
     Ok(h)
 }
+fn separate_histories(staging:&str,destination:&str)->io::Result<(History,History)>{
+    fs::create_dir_all(staging)?;
+    fs::create_dir_all(destination)?;
+    let source=fs::canonicalize(staging)?;
+    let target=fs::canonicalize(destination)?;
+    if source.starts_with(&target)||target.starts_with(&source){return Err(err("staging and destination must be separate, non-nested directories"));}
+    let stage=history(staging)?;
+    let dest=history(destination)?;
+    for x in [&stage.objects,&stage.revisions] {
+        for y in [&dest.objects,&dest.revisions] {
+            let x=fs::canonicalize(x)?;
+            let y=fs::canonicalize(y)?;
+            if x.starts_with(&y)||y.starts_with(&x){return Err(err("overlapping object or revision directories"));}
+        }
+    }
+    Ok((stage,dest))
+}
 fn read_file(path:&str)->io::Result<Vec<u8>>{
     let mut bytes=Vec::new();
     fs::File::open(path)?.take(nexus::MAX_OBJECT_BYTES as u64+1).read_to_end(&mut bytes)?;
@@ -25,11 +42,11 @@ fn main()->io::Result<()>{
         [_,cmd,root,file] if cmd=="add-large"=>println!("{}",nexus::chunks::store_file(Path::new(root),Path::new(file))?),
         [_,cmd,root,id,file] if cmd=="extract-large"=>nexus::chunks::extract(Path::new(root),id,Path::new(file))?,
         [_,cmd,staging,dst,objects,revisions,name,ca,cert,key] if cmd=="pull-library-tls"=>{
-            let stage=history(staging)?;
+            let (stage,dest)=separate_histories(staging,dst)?;
             let ca=Path::new(ca); let cert=Path::new(cert); let key=Path::new(key);
             nexus::secure_network::pull(addr(objects)?,name,&stage.objects,ca,cert,key)?;
             nexus::secure_network::pull(addr(revisions)?,name,&stage.revisions,ca,cert,key)?;
-            println!("Imported {} revisions",history(dst)?.import(&stage)?);
+            println!("Imported {} revisions",dest.import(&stage)?);
         },
         [_,cmd,root,file] if cmd=="add"=>println!("{}",nexus::put(Path::new(root),&read_file(file)?)?),
         [_,cmd,root] if cmd=="list"=>{for id in nexus::list(Path::new(root))?{println!("{id}");}},
@@ -75,10 +92,10 @@ fn main()->io::Result<()>{
             if !report.matches{return Err(err("verification mismatch"));}
         },
         [_,cmd,staging,dst,objects,revisions] if cmd=="pull-library"=>{
-            let stage=history(staging)?;
+            let (stage,dest)=separate_histories(staging,dst)?;
             network::pull(addr(objects)?,&stage.objects)?;
             network::pull(addr(revisions)?,&stage.revisions)?;
-            println!("Imported {} revisions",history(dst)?.import(&stage)?);
+            println!("Imported {} revisions",dest.import(&stage)?);
         },
         [_,cmd,root,ip,ca,cert,key] if cmd=="serve-tls"=>{
             nexus::secure_network::serve(TcpListener::bind(addr(ip)?)?,Path::new(root),Path::new(ca),Path::new(cert),Path::new(key))?;
