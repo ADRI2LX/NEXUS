@@ -15,6 +15,7 @@ pub struct QuoteReport{
 pub fn verify_quote(h:&History,id:&str,quote:&str,policy:&TrustStore)->io::Result<QuoteReport>{
     if quote.trim().is_empty()||quote.len()>8192{return Err(invalid("quotation must contain 1–8192 bytes"));}
     let r=h.read(id)?;
+    if crate::attachments::is_attachment(&r.revision){return Err(invalid("binary attachment quotation extraction is not supported"));}
     let bytes=get(&h.objects,&r.revision.object)?;
     let body=std::str::from_utf8(&bytes).map_err(io::Error::other)?;
     let offset=body.find(quote);
