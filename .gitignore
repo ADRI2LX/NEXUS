@@ -44,3 +44,5 @@ __pycache__/
 
 /candidate.json
 /models/
+
+/embeddings.json
