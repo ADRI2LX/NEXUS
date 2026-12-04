@@ -1,3 +1,5 @@
+pub mod claims;
+pub mod catalog;
 pub mod collaboration;
 pub mod audit;
 pub mod chunks;
