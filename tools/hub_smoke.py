@@ -34,6 +34,20 @@ def main(binary):
                 except urllib.error.HTTPError as e:
                     return e.code,"",e.headers
             try:
+                status,body,_=request("/")
+                assert status==200 and "Knowledge without boundaries" in body and "Water lesson" in body
+                status,body,_=request("/library")
+                assert status==200 and revision[:16] in body and "1 revisions" in body
+                status,body,_=request("/assistant?q=water")
+                assert status==200 and "Retrieved evidence" in body and "Water lesson" in body
+                status,body,_=request("/verification?expr=2%203%20%2B&expected=5")
+                assert status==200 and "Result matches" in body
+                status,body,_=request("/verification?expr=2%203%20%2B&expected=6")
+                assert status==200 and "Result differs" in body
+                status,body,_=request("/integrity")
+                assert status==200 and "No issues detected" in body
+                status,body,_=request("/network")
+                assert status==200 and "No live peer telemetry" in body
                 status,body,_=request("/?q=water")
                 assert status==200 and revision in body and "Read document" in body
                 status,body,headers=request("/document?id="+revision)
