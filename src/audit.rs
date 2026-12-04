@@ -22,7 +22,10 @@ pub fn inspect(h:&History)->io::Result<Audit>{
         match h.read(&id){
             Ok(r)=>{
                 referenced.insert(r.revision.object.clone());
-                if let Err(e)=get(&h.objects,&r.revision.object){report.issues.push(format!("revision {id} object: {e}"));}
+                if let Err(e)=crate::attachments::validate(h,&r.revision){report.issues.push(format!("revision {id} object: {e}"));}
+                if crate::attachments::is_attachment(&r.revision){
+                    if let Ok(m)=crate::chunks::read_manifest(&h.objects,&r.revision.object){referenced.extend(m.chunks);}
+                }
                 for parent in r.revision.parents{
                     if let Err(e)=h.read(&parent){report.issues.push(format!("revision {id} parent {parent}: {e}"));}
                 }
