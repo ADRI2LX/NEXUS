@@ -52,6 +52,10 @@ fn main()->io::Result<()>{
         [_,cmd,root] if cmd=="list"=>{for id in nexus::list(Path::new(root))?{println!("{id}");}},
         [_,cmd,src,dst] if cmd=="sync"=>println!("Copied {} objects",nexus::sync(Path::new(src),Path::new(dst))?),
         [_,cmd,key] if cmd=="keygen"=>println!("{}",identity::fingerprint(&identity::generate(Path::new(key))?)),
+        [_,cmd,root,key,title,file,parents @ ..] if cmd=="publish-attachment"=>{
+            println!("{}",nexus::attachments::publish(&history(root)?,&identity::load(Path::new(key))?,title.clone(),Path::new(file),parents.to_vec())?);
+        },
+        [_,cmd,root,id,file] if cmd=="extract-attachment"=>nexus::attachments::extract(&history(root)?,id,Path::new(file))?,
         [_,cmd,root,key,title,file,rest @ ..] if cmd=="publish"=>{
             let h=history(root)?;
             let mut parents=Vec::new();
@@ -121,7 +125,7 @@ fn main()->io::Result<()>{
             network::serve(TcpListener::bind(addr(ip)?)?,Path::new(root))?;
         },
         [_,cmd,root,ip] if cmd=="pull"=>println!("Copied {} objects",network::pull(addr(ip)?,Path::new(root))?),
-        _=>return Err(err("Usage: nexus index LIB DB | search-index DB QUERY | verify-quote LIB REVISION QUOTE POLICY | meta-publish LIB KEY TITLE PATCH [PARENT ...] | meta-view LIB HEAD ... | audit LIB | add-large STORE FILE | extract-large STORE ID FILE | pull-library-tls STAGING DEST OBJECTS_ADDR REVISIONS_ADDR SERVER_NAME CA CERT KEY | add STORE FILE | list STORE | sync SOURCE DEST | keygen KEY | publish LIB KEY TITLE FILE [--parent ID] [--source URL] | inspect LIB ID | heads LIB | search LIB QUERY | sync-history SOURCE DEST | trust POLICY AUTHOR STATUS | assess LIB ID POLICY | verify-wasm FILE EXPECTED | verify-arithmetic EXPR EXPECTED | pull-library STAGING DEST OBJECTS_ADDR REVISIONS_ADDR | serve-tls STORE IP:PORT CA CERT KEY | pull-tls STORE IP:PORT SERVER_NAME CA CERT KEY | serve-public STORE IP:PORT | pull STORE IP:PORT")),
+        _=>return Err(err("Usage: nexus publish-attachment LIB KEY TITLE FILE [PARENT ...] | extract-attachment LIB REVISION FILE | index LIB DB | search-index DB QUERY | verify-quote LIB REVISION QUOTE POLICY | meta-publish LIB KEY TITLE PATCH [PARENT ...] | meta-view LIB HEAD ... | audit LIB | add-large STORE FILE | extract-large STORE ID FILE | pull-library-tls STAGING DEST OBJECTS_ADDR REVISIONS_ADDR SERVER_NAME CA CERT KEY | add STORE FILE | list STORE | sync SOURCE DEST | keygen KEY | publish LIB KEY TITLE FILE [--parent ID] [--source URL] | inspect LIB ID | heads LIB | search LIB QUERY | sync-history SOURCE DEST | trust POLICY AUTHOR STATUS | assess LIB ID POLICY | verify-wasm FILE EXPECTED | verify-arithmetic EXPR EXPECTED | pull-library STAGING DEST OBJECTS_ADDR REVISIONS_ADDR | serve-tls STORE IP:PORT CA CERT KEY | pull-tls STORE IP:PORT SERVER_NAME CA CERT KEY | serve-public STORE IP:PORT | pull STORE IP:PORT")),
     }
     Ok(())
 }
