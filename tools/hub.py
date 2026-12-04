@@ -1,0 +1,77 @@
+"""Read-only, loopback-only NEXUS browser interface. Python 3 stdlib."""
+import argparse
+import html
+import json
+import pathlib
+import subprocess
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import urlsplit, parse_qs
+
+PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NEXUS Knowledge Library</title>
+<style>
+body{font:16px system-ui;background:#101827;color:#e6edf5;margin:0}
+main{max-width:900px;margin:auto;padding:32px 20px}h1{letter-spacing:.12em}
+p{line-height:1.6}form{display:flex;gap:8px}input,button{font:inherit;padding:12px;border-radius:8px;border:1px solid #40536b}
+input{flex:1;min-width:0;background:#182638;color:#fff}button{background:#a5e4d4;color:#132525}
+article{border:1px solid #35445a;border-radius:12px;padding:18px;margin:14px 0;overflow-wrap:anywhere}
+small{color:#a6b6c7}a{color:#a5e4d4}pre{white-space:pre-wrap;overflow-wrap:anywhere}
+</style></head><body><main><h1>NEXUS</h1><p>Offline knowledge library · signed revisions · local search</p>
+<form action="/" method="get"><input name="q" maxlength="200" placeholder="Search local knowledge" value="{query}"><button>Search</button></form>
+{content}<p><small>Signatures validate authorship relative to keys, not factual truth.</small></p></main></body></html>"""
+
+def make_handler(binary, library):
+    def run(*args):
+        completed = subprocess.run([str(binary), *args], capture_output=True, timeout=20, check=True, text=True)
+        return json.loads(completed.stdout)
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.headers.get("Host") not in {f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"}:
+                self.send_error(403)
+                return
+            parsed=urlsplit(self.path)
+            params=parse_qs(parsed.query)
+            q=params.get("q",[""])[0][:200]
+            try:
+                if parsed.path=="/":
+                    hits=run("search",str(library),q) if q.strip() else []
+                    content="".join(
+                        '<article><h2>'+html.escape(h["title"])+'</h2><p>'+html.escape(h["excerpt"])+'</p><small>Revision: '+html.escape(h["id"])+'</small><p><a href="/revision?id='+html.escape(h["id"],quote=True)+'">Inspect signed revision</a></p></article>'
+                        for h in hits
+                    ) or "<p>No results. Enter a search term.</p>"
+                elif parsed.path=="/revision":
+                    rid=params.get("id",[""])[0]
+                    if len(rid)!=64 or any(c not in "0123456789abcdef" for c in rid):
+                        self.send_error(400)
+                        return
+                    content='<p><a href="/">Back</a></p><pre>'+html.escape(json.dumps(run("inspect",str(library),rid),indent=2,ensure_ascii=False))+'</pre>'
+                else:
+                    self.send_error(404)
+                    return
+                body=PAGE.replace("{query}",html.escape(q,quote=True)).replace("{content}",content).encode()
+            except (OSError,ValueError,subprocess.SubprocessError):
+                self.send_error(503,"Local library unavailable")
+                return
+            self.send_response(200)
+            self.send_header("Content-Type","text/html; charset=utf-8")
+            self.send_header("Content-Length",str(len(body)))
+            self.send_header("Cache-Control","no-store")
+            self.send_header("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+            self.send_header("X-Content-Type-Options","nosniff")
+            self.end_headers()
+            self.wfile.write(body)
+    return Handler
+
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--binary",required=True,type=pathlib.Path)
+    parser.add_argument("--library",required=True,type=pathlib.Path)
+    parser.add_argument("--port",type=int,default=8080)
+    args=parser.parse_args()
+    server=HTTPServer(("127.0.0.1",args.port),make_handler(args.binary.resolve(strict=True),args.library.resolve()))
+    print(f"NEXUS Hub: http://127.0.0.1:{server.server_port}")
+    server.serve_forever()
+
+if __name__=="__main__":
+    main()
