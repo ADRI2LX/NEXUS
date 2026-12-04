@@ -54,6 +54,12 @@ fn main()->io::Result<()>{
             policy.save(path)?;
         },
         [_,cmd,root,id,policy] if cmd=="assess"=>json(&nexus::evidence::assess(&history(root)?,id,&nexus::trust::TrustStore::load(Path::new(policy))?)?)?,
+        [_,cmd,file,expected] if cmd=="verify-wasm"=>{
+            let actual=nexus::sandbox::run(&read_file(file)?)?;
+            let expected:i64=expected.parse().map_err(|_|err("expected integer"))?;
+            json(&serde_json::json!({"actual":actual,"expected":expected,"matches":actual==expected}))?;
+            if actual!=expected{return Err(err("verification mismatch"));}
+        },
         [_,cmd,expr,expected] if cmd=="verify-arithmetic"=>{
             let report=nexus::verify::check(expr,expected.parse().map_err(|_|err("expected integer"))?)?;
             json(&report)?;
@@ -70,7 +76,7 @@ fn main()->io::Result<()>{
             network::serve(TcpListener::bind(addr(ip)?)?,Path::new(root))?;
         },
         [_,cmd,root,ip] if cmd=="pull"=>println!("Copied {} objects",network::pull(addr(ip)?,Path::new(root))?),
-        _=>return Err(err("Usage: nexus add STORE FILE | list STORE | sync SOURCE DEST | keygen KEY | publish LIB KEY TITLE FILE [--parent ID] [--source URL] | inspect LIB ID | heads LIB | search LIB QUERY | sync-history SOURCE DEST | trust POLICY AUTHOR STATUS | assess LIB ID POLICY | verify-arithmetic EXPR EXPECTED | pull-library STAGING DEST OBJECTS_ADDR REVISIONS_ADDR | serve-public STORE IP:PORT | pull STORE IP:PORT")),
+        _=>return Err(err("Usage: nexus add STORE FILE | list STORE | sync SOURCE DEST | keygen KEY | publish LIB KEY TITLE FILE [--parent ID] [--source URL] | inspect LIB ID | heads LIB | search LIB QUERY | sync-history SOURCE DEST | trust POLICY AUTHOR STATUS | assess LIB ID POLICY | verify-wasm FILE EXPECTED | verify-arithmetic EXPR EXPECTED | pull-library STAGING DEST OBJECTS_ADDR REVISIONS_ADDR | serve-public STORE IP:PORT | pull STORE IP:PORT")),
     }
     Ok(())
 }
