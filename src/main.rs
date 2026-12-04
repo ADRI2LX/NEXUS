@@ -39,6 +39,8 @@ fn addr(value:&str)->io::Result<SocketAddr>{value.parse().map_err(|_|err("expect
 fn main()->io::Result<()>{
     let args:Vec<String>=env::args().collect();
     match args.as_slice(){
+        [_,cmd,input,output] if cmd=="encrypt-backup"=>nexus::backup::interactive(Path::new(input),Path::new(output),true)?,
+        [_,cmd,input,output] if cmd=="decrypt-backup"=>nexus::backup::interactive(Path::new(input),Path::new(output),false)?,
         [_,cmd,root,file] if cmd=="add-large"=>println!("{}",nexus::chunks::store_file(Path::new(root),Path::new(file))?),
         [_,cmd,root,id,file] if cmd=="extract-large"=>nexus::chunks::extract(Path::new(root),id,Path::new(file))?,
         [_,cmd,staging,dst,objects,revisions,name,ca,cert,key] if cmd=="pull-library-tls"=>{
@@ -131,7 +133,7 @@ fn main()->io::Result<()>{
             network::serve(TcpListener::bind(addr(ip)?)?,Path::new(root))?;
         },
         [_,cmd,root,ip] if cmd=="pull"=>println!("Copied {} objects",network::pull(addr(ip)?,Path::new(root))?),
-        _=>return Err(err("Usage: nexus search-vector LIB QUERY | trace LIB REVISION | version | browse LIB OFFSET LIMIT | read-document LIB REVISION | publish-attachment LIB KEY TITLE FILE [PARENT ...] | extract-attachment LIB REVISION FILE | index LIB DB | search-index DB QUERY | verify-quote LIB REVISION QUOTE POLICY | meta-publish LIB KEY TITLE PATCH [PARENT ...] | meta-view LIB HEAD ... | audit LIB | add-large STORE FILE | extract-large STORE ID FILE | pull-library-tls STAGING DEST OBJECTS_ADDR REVISIONS_ADDR SERVER_NAME CA CERT KEY | add STORE FILE | list STORE | sync SOURCE DEST | keygen-protected KEY | keygen KEY | publish LIB KEY TITLE FILE [--parent ID] [--source URL] | inspect LIB ID | heads LIB | search LIB QUERY | sync-history SOURCE DEST | trust POLICY AUTHOR STATUS | assess LIB ID POLICY | verify-wasm FILE EXPECTED | verify-arithmetic EXPR EXPECTED | pull-library STAGING DEST OBJECTS_ADDR REVISIONS_ADDR | serve-tls STORE IP:PORT CA CERT KEY | pull-tls STORE IP:PORT SERVER_NAME CA CERT KEY | serve-public STORE IP:PORT | pull STORE IP:PORT")),
+        _=>return Err(err("Usage: nexus encrypt-backup INPUT OUTPUT | decrypt-backup INPUT OUTPUT | search-vector LIB QUERY | trace LIB REVISION | version | browse LIB OFFSET LIMIT | read-document LIB REVISION | publish-attachment LIB KEY TITLE FILE [PARENT ...] | extract-attachment LIB REVISION FILE | index LIB DB | search-index DB QUERY | verify-quote LIB REVISION QUOTE POLICY | meta-publish LIB KEY TITLE PATCH [PARENT ...] | meta-view LIB HEAD ... | audit LIB | add-large STORE FILE | extract-large STORE ID FILE | pull-library-tls STAGING DEST OBJECTS_ADDR REVISIONS_ADDR SERVER_NAME CA CERT KEY | add STORE FILE | list STORE | sync SOURCE DEST | keygen-protected KEY | keygen KEY | publish LIB KEY TITLE FILE [--parent ID] [--source URL] | inspect LIB ID | heads LIB | search LIB QUERY | sync-history SOURCE DEST | trust POLICY AUTHOR STATUS | assess LIB ID POLICY | verify-wasm FILE EXPECTED | verify-arithmetic EXPR EXPECTED | pull-library STAGING DEST OBJECTS_ADDR REVISIONS_ADDR | serve-tls STORE IP:PORT CA CERT KEY | pull-tls STORE IP:PORT SERVER_NAME CA CERT KEY | serve-public STORE IP:PORT | pull STORE IP:PORT")),
     }
     Ok(())
 }

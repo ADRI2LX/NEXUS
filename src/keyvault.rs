@@ -8,7 +8,7 @@ use std::{io::{self,Read,Write},fs,path::Path};
 const MAGIC:&[u8;8]=b"NEXKEY01";
 const SIZE:usize=8+16+24+32+16;
 fn invalid(s:&str)->io::Error{crate::invalid(s)}
-fn derive(password:&[u8],salt:&[u8])->io::Result<Zeroizing<[u8;32]>>{
+pub(crate) fn derive(password:&[u8],salt:&[u8])->io::Result<Zeroizing<[u8;32]>>{
     let mut key=Zeroizing::new([0u8;32]);
     let params=Params::new(65536,3,1,Some(32)).map_err(|_|invalid("KDF parameters"))?;
     Argon2::new(Algorithm::Argon2id,Version::V0x13,params).hash_password_into(password,salt,&mut *key).map_err(|_|invalid("KDF failure"))?;
