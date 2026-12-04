@@ -20,7 +20,7 @@ pub fn rebuild(h:&History,path:&Path)->io::Result<usize>{
     for id in &ids{
         let r=h.read(id)?;
         let bytes=get(&h.objects,&r.revision.object)?;
-        let body:String=std::str::from_utf8(&bytes).unwrap_or("").chars().take(MAX_BODY_CHARS).collect();
+        let body:String=if crate::attachments::is_attachment(&r.revision){String::new()}else{std::str::from_utf8(&bytes).unwrap_or("").chars().take(MAX_BODY_CHARS).collect()};
         tx.execute("INSERT INTO knowledge(id,title,body,sources) VALUES (?1,?2,?3,?4)",params![id,r.revision.title,body,r.revision.sources.join(" ")]).map_err(db_err)?;
     }
     tx.commit().map_err(db_err)?;
