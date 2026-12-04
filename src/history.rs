@@ -7,6 +7,33 @@ pub struct History {
     pub revisions: PathBuf,
 }
 impl History {
+    /// Import verified revisions in parent-first order. Partial progress is retained on error.
+    pub fn import(&self, source: &History) -> io::Result<usize> {
+        std::fs::create_dir_all(&self.objects)?;
+        std::fs::create_dir_all(&self.revisions)?;
+        let existing: BTreeSet<_> = list(&self.revisions)?.into_iter().collect();
+        let mut pending = std::collections::BTreeMap::new();
+        for id in list(&source.revisions)? {
+            let r = source.read(&id)?;
+            if existing.contains(&id) { self.read(&id)?; continue; }
+            pending.insert(id,r);
+        }
+        let mut known=existing;
+        let mut count=0;
+        while !pending.is_empty() {
+            let ready:Vec<_>=pending.iter().filter(|(_,r)|r.revision.parents.iter().all(|p|known.contains(p))).map(|(id,_)|id.clone()).collect();
+            if ready.is_empty(){return Err(invalid("missing parent or cyclic history"));}
+            for id in ready {
+                let r=pending.remove(&id).expect("known pending revision");
+                let bytes=get(&source.objects,&r.revision.object)?;
+                put(&self.objects,&bytes)?;
+                self.append(&r)?;
+                known.insert(id);
+                count+=1;
+            }
+        }
+        Ok(count)
+    }
     pub fn append(&self, r: &SignedRevision) -> io::Result<String> {
         if !r.verify() { return Err(invalid("invalid revision signature")); }
         get(&self.objects, &r.revision.object)?;
