@@ -19,6 +19,7 @@ jobs:
       - run: python3 tools/learning.py train --train examples/learning/train.jsonl --test examples/learning/test.jsonl --output /tmp/nexus-candidate.json
       - run: python3 tools/learning.py predict --model /tmp/nexus-candidate.json 'river water'
       - run: python3 tools/hub_smoke.py target/debug/nexus
+      - run: python3 tools/publish_smoke.py target/debug/nexus
       - run: python3 tools/bundle_smoke.py target/debug/nexus
       - run: python3 -m compileall -q tools
       - run: python3 tools/start_local.py --help
