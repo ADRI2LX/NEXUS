@@ -22,6 +22,18 @@ small{color:#a6b6c7}a{color:#a5e4d4}pre{white-space:pre-wrap;overflow-wrap:anywh
 <form action="/" method="get"><input name="q" maxlength="200" placeholder="Search local knowledge" value="$query"><button>Search</button></form>
 $content<p><small>Signatures validate authorship relative to keys, not factual truth.</small></p></main></body></html>"""
 
+def document_html(doc):
+    esc=lambda value: html.escape(str(value),quote=True)
+    heading="<h2>"+esc(doc["title"])+"</h2><small>Author fingerprint: "+esc(doc["author"])+"</small>"
+    if doc["kind"]=="text":
+        body="<article><pre>"+esc(doc["text"])+"</pre></article>"
+        if doc["truncated"]: body+="<p>Preview truncated to 100,000 characters.</p>"
+    else:
+        body="<p>"+esc(doc["kind"])+" · "+esc(doc["bytes"])+" bytes. Use the CLI to extract attachments.</p>"
+    sources="".join("<li>"+esc(source)+"</li>" for source in doc["sources"])
+    parents="".join('<li><a href="/document?id='+esc(parent)+'">'+esc(parent)+'</a></li>' for parent in doc["parents"] if len(parent)==64 and all(c in "0123456789abcdef" for c in parent))
+    return '<p><a href="/">Back</a></p>'+heading+body+"<h3>Declared sources</h3><ul>"+sources+"</ul><h3>Parent revisions</h3><ul>"+parents+"</ul>"
+
 def make_handler(binary, library):
     def run(*args):
         completed = subprocess.run([str(binary), *args], capture_output=True, timeout=20, check=True, text=True)
@@ -38,15 +50,18 @@ def make_handler(binary, library):
                 if parsed.path=="/":
                     hits=run("search",str(library),q) if q.strip() else []
                     content="".join(
-                        '<article><h2>'+html.escape(h["title"])+'</h2><p>'+html.escape(h["excerpt"])+'</p><small>Revision: '+html.escape(h["id"])+'</small><p><a href="/revision?id='+html.escape(h["id"],quote=True)+'">Inspect signed revision</a></p></article>'
+                        '<article><h2>'+html.escape(h["title"])+'</h2><p>'+html.escape(h["excerpt"])+'</p><small>Revision: '+html.escape(h["id"])+'</small><p><a href="/revision?id='+html.escape(h["id"],quote=True)+'">Inspect signed revision</a> · <a href="/document?id='+html.escape(h["id"],quote=True)+'">Read document</a></p></article>'
                         for h in hits
                     ) or "<p>No results. Enter a search term.</p>"
-                elif parsed.path=="/revision":
+                elif parsed.path in ("/revision","/document"):
                     rid=params.get("id",[""])[0]
                     if len(rid)!=64 or any(c not in "0123456789abcdef" for c in rid):
                         self.send_error(400)
                         return
-                    content='<p><a href="/">Back</a></p><pre>'+html.escape(json.dumps(run("inspect",str(library),rid),indent=2,ensure_ascii=False))+'</pre>'
+                    if parsed.path=="/document":
+                        content=document_html(run("read-document",str(library),rid))
+                    else:
+                        content='<p><a href="/">Back</a></p><pre>'+html.escape(json.dumps(run("inspect",str(library),rid),indent=2,ensure_ascii=False))+'</pre>'
                 else:
                     self.send_error(404)
                     return
