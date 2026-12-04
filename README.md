@@ -136,3 +136,6 @@ On a machine running a TLS server, announce its configured port with python3 too
 
 ## v0.19: provenance graph and document ingestion
 Use nexus trace LIB REVISION to list signed ancestry nodes, links and repeated declared sources. Repeated citations do not prove source independence. Use python3 tools/ingest.py --binary target/debug/nexus --library library --key author.key --file lesson.html to extract and sign text from TXT, Markdown, HTML or EPUB. Optional PDF text extraction requires pypdf installed separately. EPUB chapters are sorted by filename, not publication spine; formatting and images are not preserved. For untrusted complex PDF files use an externally isolated environment. No OCR or fact-checking implied.
+
+## v0.20: provenance workspace and opt-in local generation
+Open a document and choose Trace provenance. Start the local hub with --model MODEL_NAME to enable generation through the previously installed Ollama service at 127.0.0.1:11434. The default remains retrieval-only. No model is automatically installed or downloaded. Answers remain unverified; the assistant JSON report detects full revision IDs outside the retrieved source set, but cannot establish entailment or factual truth. The browser remains loopback-only.

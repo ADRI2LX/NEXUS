@@ -2,6 +2,7 @@
 import argparse
 import json
 import pathlib
+import re
 import subprocess
 import urllib.request
 
@@ -48,7 +49,10 @@ def answer(binary,library,question,model=None):
     if not sources:
         return {"mode":"retrieval","answer":"No matching local evidence.","sources":[],"verified":False}
     if model:
-        return {"mode":"local_generation","answer":generate(model,question,sources),"sources":sources,"verified":False}
+        generated=generate(model,question,sources)
+        allowed={x["revision_id"] for x in sources}
+        cited=set(re.findall(r"(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])",generated))
+        return {"mode":"local_generation","answer":generated,"sources":sources,"verified":False,"citation_check":{"known":sorted(cited & allowed),"unknown":sorted(cited-allowed),"missing":not cited}}
     return {"mode":"retrieval","answer":"Matching excerpts; review their provenance before drawing conclusions.","sources":sources,"verified":False}
 
 def main():

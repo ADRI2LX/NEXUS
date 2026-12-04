@@ -36,7 +36,7 @@ def document_html(doc):
     parents="".join('<li><a href="/document?id='+esc(parent)+'">'+esc(parent)+'</a></li>' for parent in doc["parents"] if len(parent)==64 and all(c in "0123456789abcdef" for c in parent))
     return '<p><a href="/">Back</a></p>'+heading+body+"<h3>Declared sources</h3><ul>"+sources+"</ul><h3>Parent revisions</h3><ul>"+parents+"</ul>"
 
-def make_handler(binary, library):
+def make_handler(binary, library, model=None):
     def run(*args):
         completed = subprocess.run([str(binary), *args], capture_output=True, timeout=20, check=True, text=True)
         return json.loads(completed.stdout)
@@ -64,7 +64,7 @@ def make_handler(binary, library):
                     content=workspace.library(data,q,offset)
                     title="Library"
                 elif route=="/assistant":
-                    content=workspace.assistant_view(q,assistant.answer(binary,library,q) if q.strip() else None)
+                    content=workspace.assistant_view(q,assistant.answer(binary,library,q,model) if q.strip() else None,model)
                     title="Assistant"
                 elif route=="/verification":
                     fields={k:params[k][0] for k in ("expr","expected") if k in params}
@@ -85,14 +85,16 @@ def make_handler(binary, library):
                 elif route=="/network":
                     content=workspace.network()
                     title="Network"
-                elif parsed.path in ("/revision","/document"):
+                elif parsed.path in ("/revision","/document","/provenance"):
                     rid=params.get("id",[""])[0]
                     if len(rid)!=64 or any(c not in "0123456789abcdef" for c in rid):
                         self.send_error(400)
                         return
-                    title="Document" if parsed.path=="/document" else "Revision"
-                    if parsed.path=="/document":
-                        content=document_html(run("read-document",str(library),rid))
+                    title="Document" if parsed.path=="/document" else ("Provenance" if parsed.path=="/provenance" else "Revision")
+                    if parsed.path=="/provenance":
+                        content=workspace.provenance(run("trace",str(library),rid))
+                    elif parsed.path=="/document":
+                        content=document_html(run("read-document",str(library),rid))+'<p><a href="/provenance?id='+rid+'">Trace provenance</a></p>'
                     else:
                         content='<p><a href="/">Back</a></p><pre>'+html.escape(json.dumps(run("inspect",str(library),rid),indent=2,ensure_ascii=False))+'</pre>'
                 else:
@@ -117,8 +119,9 @@ def main():
     parser.add_argument("--binary",required=True,type=pathlib.Path)
     parser.add_argument("--library",required=True,type=pathlib.Path)
     parser.add_argument("--port",type=int,default=8080)
+    parser.add_argument("--model",help="Optional installed local Ollama model; no cloud requests")
     args=parser.parse_args()
-    server=HTTPServer(("127.0.0.1",args.port),make_handler(args.binary.resolve(strict=True),args.library.resolve()))
+    server=HTTPServer(("127.0.0.1",args.port),make_handler(args.binary.resolve(strict=True),args.library.resolve(),args.model))
     print(f"NEXUS Hub: http://127.0.0.1:{server.server_port}")
     server.serve_forever()
 

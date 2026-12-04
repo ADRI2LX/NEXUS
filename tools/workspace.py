@@ -30,10 +30,14 @@ def library(data,q,offset):
         if offset+20<data["total"]:body+='<a href="'+url("/library",offset=offset+20)+'">Next →</a>'
         body+='</div>'
     return body
-def assistant_view(q,result):
-    body='<h1>Knowledge assistant</h1><div class="notice">Retrieval mode: no generated answer. Optional local Ollama generation is available from the CLI.</div>'+form(q,"/assistant")
+def assistant_view(q,result,model=None):
+    notice=("Local generation enabled: "+esc(model)+". Generated output is unverified.") if model else "Retrieval mode: no generated answer. Start the hub with --model to enable installed local Ollama generation."
+    body='<h1>Knowledge assistant</h1><div class="notice">'+notice+'</div>'+form(q,"/assistant")
     if result is not None:
-        body+='<div class="panel"><h2>Retrieved evidence</h2><p>'+esc(result["answer"])+'</p></div>'+cards([dict(id=x["revision_id"],title=x["title"],excerpt=x["excerpt"]) for x in result["sources"]])
+        body+='<div class="panel"><h2>'+("Generated answer · unverified" if result["mode"]=="local_generation" else "Retrieved evidence")+'</h2><p>'+esc(result["answer"])+'</p></div>'+cards([dict(id=x["revision_id"],title=x["title"],excerpt=x["excerpt"]) for x in result["sources"]])
+    if result is not None and result.get("citation_check"):
+        check=result["citation_check"]
+        body+='<div class="panel"><h3>Citation ID check</h3><p>'+esc(len(check["known"]))+' known · '+esc(len(check["unknown"]))+' unknown IDs. '+("No full revision ID cited." if check["missing"] else "")+'</p><small>Matching IDs do not verify factual claims.</small></div>'
     return body
 def verification(fields,report,error):
     body='<h1>Verification laboratory</h1><p class="muted">Bounded integer calculations using the Rust engine.</p><div class="panel"><form class="fields" action="/verification"><label>Reverse Polish expression<input name="expr" maxlength="4096" value="'+esc(fields.get("expr","2 3 + 4 *"))+'"></label><label>Expected integer<input name="expected" maxlength="24" value="'+esc(fields.get("expected","20"))+'"></label><div><button>Verify result</button></div></form></div>'
@@ -44,3 +48,9 @@ def integrity(report):
     return '<h1>Library integrity</h1><div class="grid">'+stat("Objects",report["objects"],"Stored blobs")+stat("Revisions",report["revisions"],"Signed history")+stat("Issues",len(report["issues"]),"Detected by audit")+stat("Unreferenced",report["orphan_objects"],"Informational only")+'</div><div class="panel"><h2>'+("Issues detected" if report["issues"] else "No issues detected by this audit")+'</h2><ul>'+''.join('<li>'+esc(x)+'</li>' for x in report["issues"][:100])+'</ul><p>Not a security certification. Never delete unreferenced objects automatically.</p></div>'
 def network():
     return '<h1>Network workspace</h1><div class="notice">No live peer telemetry. Configure network engines using the CLI.</div><div class="cards"><article><h3>Mutual TLS</h3><p>Authenticated encrypted transfer.</p><code>nexus serve-tls STORE IP:PORT CA CERT KEY</code></article><article><h3>Offline exchange</h3><p>Import signed revisions via a trusted folder or USB.</p><code>nexus sync-history SOURCE DEST</code></article></div>'
+
+def provenance(graph):
+    body='<h1>Provenance graph</h1><p class="muted">Signed ancestry and repeated declared sources. A shared citation is not independent corroboration.</p><div class="grid">'+stat("Revisions",len(graph["nodes"]),"Signed ancestry")+stat("Edges",len(graph["edges"]),"Parent links")+stat("Shared citations",len(graph["shared_sources"]),"Repeated declarations")+'</div>'
+    body+='<h2>Revision nodes</h2>'+cards(graph["nodes"])
+    body+='<h2>Parent connections</h2><div class="panel"><ul>'+''.join('<li><a href="'+url("/document",id=e["child"])+'">'+esc(e["child"][:12])+'</a> → <a href="'+url("/document",id=e["parent"])+'">'+esc(e["parent"][:12])+'</a></li>' for e in graph["edges"])+'</ul></div>'
+    return body+'<h2>Repeated declared sources</h2><div class="panel"><ul>'+''.join('<li>'+esc(source)+' · '+esc(len(ids))+' revisions</li>' for source,ids in graph["shared_sources"].items())+'</ul></div>'
