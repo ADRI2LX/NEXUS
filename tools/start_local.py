@@ -11,6 +11,7 @@ def main():
     p.add_argument("--binary",type=pathlib.Path)
     p.add_argument("--port",type=int,default=8080)
     p.add_argument("--model")
+    p.add_argument("--model-registry",type=pathlib.Path)
     a=p.parse_args()
     if not 1024<=a.port<=65535:p.error("port must be 1024–65535")
     root=pathlib.Path(__file__).resolve().parent.parent
@@ -21,6 +22,7 @@ def main():
     a.library.mkdir(parents=True,exist_ok=True)
     command=[sys.executable,str(root/"tools"/"hub.py"),"--binary",str(binary),"--library",str(a.library.resolve()),"--port",str(a.port)]
     if a.model:command.extend(["--model",a.model])
+    if a.model_registry:command.extend(["--model-registry",str(a.model_registry.resolve())])
     print("Open http://127.0.0.1:"+str(a.port)+" on this device. Ctrl+C stops the server.",flush=True)
     try:subprocess.run(command,check=True)
     except KeyboardInterrupt:pass

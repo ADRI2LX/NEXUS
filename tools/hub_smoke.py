@@ -60,6 +60,10 @@ def main(binary):
                 assert status==200 and "Asante" in body
                 status,body,_=request("/translate?source=fr&target=sw&text=unknown")
                 assert status==200 and "Phrase unavailable" in body
+                status,body,_=request("/library?q=water&mode=vector")
+                assert status==200 and "TF-IDF vector search" in body and "Water lesson" in body
+                status,body,_=request("/models")
+                assert status==200 and "AI model registry" in body and "No registered models" in body
                 assert request("/document?id=bad")[0]==400
                 assert request("/",host="untrusted.invalid")[0]==403
             finally:

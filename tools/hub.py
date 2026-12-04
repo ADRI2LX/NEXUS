@@ -10,6 +10,7 @@ from urllib.parse import urlsplit, parse_qs
 import workspace
 import assistant
 import translate
+import registry
 
 PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -37,7 +38,8 @@ def document_html(doc):
     parents="".join('<li><a href="/document?id='+esc(parent)+'">'+esc(parent)+'</a></li>' for parent in doc["parents"] if len(parent)==64 and all(c in "0123456789abcdef" for c in parent))
     return '<p><a href="/">Back</a></p>'+heading+body+"<h3>Declared sources</h3><ul>"+sources+"</ul><h3>Parent revisions</h3><ul>"+parents+"</ul>"
 
-def make_handler(binary, library, model=None):
+def make_handler(binary, library, model=None, model_registry=None):
+    registry_root=pathlib.Path(model_registry) if model_registry is not None else pathlib.Path(library).parent/"models"
     def run(*args):
         completed = subprocess.run([str(binary), *args], capture_output=True, timeout=20, check=True, text=True)
         return json.loads(completed.stdout)
@@ -64,8 +66,11 @@ def make_handler(binary, library, model=None):
                 elif route in ("/","/library"):
                     offset=int(params.get("offset",["0"])[0])
                     if offset<0 or offset>1000000:raise ValueError("offset")
-                    data={"entries":run("search",str(library),q)} if q.strip() else run("browse",str(library),str(offset),"20")
-                    content=workspace.library(data,q,offset)
+                    mode=params.get("mode",["lexical"])[0]
+                    if mode not in ("lexical","vector"):raise ValueError("unknown search mode")
+                    search_cmd="search-vector" if mode=="vector" else "search"
+                    data={"entries":run(search_cmd,str(library),q)} if q.strip() else run("browse",str(library),str(offset),"20")
+                    content=workspace.library(data,q,offset,mode)
                     title="Library"
                 elif route=="/assistant":
                     content=workspace.assistant_view(q,assistant.answer(binary,library,q,model) if q.strip() else None,model)
@@ -98,6 +103,9 @@ def make_handler(binary, library, model=None):
                             error="Invalid request or phrasebook unavailable."
                     content=workspace.translation_view(fields,result,error)
                     title="Translate"
+                elif route=="/models":
+                    content=workspace.models(registry.inventory(registry_root),registry.active(registry_root))
+                    title="AI models"
                 elif route=="/network":
                     content=workspace.network()
                     title="Network"
@@ -137,8 +145,9 @@ def main():
     parser.add_argument("--library",required=True,type=pathlib.Path)
     parser.add_argument("--port",type=int,default=8080)
     parser.add_argument("--model",help="Optional installed local Ollama model; no cloud requests")
+    parser.add_argument("--model-registry",type=pathlib.Path,help="Local model registry directory")
     args=parser.parse_args()
-    server=HTTPServer(("127.0.0.1",args.port),make_handler(args.binary.resolve(strict=True),args.library.resolve(),args.model))
+    server=HTTPServer(("127.0.0.1",args.port),make_handler(args.binary.resolve(strict=True),args.library.resolve(),args.model,args.model_registry))
     print(f"NEXUS Hub: http://127.0.0.1:{server.server_port}")
     server.serve_forever()
 

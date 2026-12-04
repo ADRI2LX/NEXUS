@@ -166,3 +166,6 @@ Both TCP and TLS object transfer reject duplicate requests in the same session a
 
 ## v0.29: sparse vector retrieval
 Run nexus search-vector LIB QUERY for offline TF-IDF cosine ranking. It uses accent-folded token counts, document frequencies and title weighting, with contextual excerpts. It is a lexical vector baseline, not a learned semantic embedding model. It scans at most 2048 signed revisions, with 100,000 characters and 4096 tokens per body; large libraries should use the SQLite index. Scores measure similarity, not factual reliability.
+
+## v0.30: vector search and model registry workspace
+The library search results link to lexical and TF-IDF modes. The AI models page shows registered candidates, reported evaluation metrics and the active selection. Start the hub with --model-registry PATH (or use the default models directory next to the library). The web page is read-only; register and activate via tools/registry.py. It does not execute candidate classifiers or automatically replace the optional Ollama model. HTTP smoke tests cover the added routes.
