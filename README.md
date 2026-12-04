@@ -36,3 +36,12 @@ For a public library, start two serve-public processes, one for library/objects 
 cargo run -- pull-library staging destination 127.0.0.1:7878 127.0.0.1:7879
 ```
 Staging retains downloaded objects for incremental transfers; validated revisions are imported parent-first. Do not point staging at the destination or share secrets. Use only on an isolated trusted network until authenticated encryption is implemented. Trust policy files must be locally controlled; concurrent edits are not supported.
+
+## v0.6: WebAssembly verification and local web reader
+```sh
+cargo run -- verify-wasm examples/verify.wat 42
+cargo build
+python3 tools/hub.py --binary target/debug/nexus --library library
+```
+Open http://127.0.0.1:8080 on the same device. The browser reader supports lexical search and inspecting signed revision metadata. It is deliberately read-only and loopback-only, not a multi-user community server.
+The Wasm interpreter accepts modules exporting verify() -> i64, rejects host imports, and sets fuel, module-size and memory limits. It is experimental and is not a substitute for process isolation and external security audits.
