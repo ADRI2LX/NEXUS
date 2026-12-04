@@ -1,3 +1,4 @@
+pub mod vector;
 pub mod keyvault;
 pub mod graph;
 pub mod library;

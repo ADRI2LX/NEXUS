@@ -163,3 +163,6 @@ The default lexical search now folds case and accents, splits words on punctuati
 
 ## v0.28: bounded transfer sessions
 Both TCP and TLS object transfer reject duplicate requests in the same session and limit total object payload to 2 GiB per connection. The client also enforces the remaining byte budget before allocating a received frame. On interruption or budget exhaustion, already verified objects remain stored; rerun the pull command to resume missing objects. The existing 4096-ID inventory limit remains. This is not a global disk quota, full denial-of-service defense, or multi-peer scheduling.
+
+## v0.29: sparse vector retrieval
+Run nexus search-vector LIB QUERY for offline TF-IDF cosine ranking. It uses accent-folded token counts, document frequencies and title weighting, with contextual excerpts. It is a lexical vector baseline, not a learned semantic embedding model. It scans at most 2048 signed revisions, with 100,000 characters and 4096 tokens per body; large libraries should use the SQLite index. Scores measure similarity, not factual reliability.
