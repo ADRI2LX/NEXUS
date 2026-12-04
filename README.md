@@ -112,3 +112,11 @@ cargo run -- extract-attachment backup REVISION_ID restored.mp4
 cargo run -- audit backup
 ```
 A reserved signed source marker identifies a chunk manifest without breaking existing v1 signatures. Import copies and verifies all required chunks before publishing a revision; extraction checks the whole file. A damaged already-imported attachment is reported, not silently repaired. Catalog/search currently index the manifest as text, not the binary media. The network inventory limit still applies; no video decoding or playback is included.
+
+## v0.14: verified local document reader
+```sh
+cargo run -- read-document library REVISION_ID
+cargo build
+python3 tools/hub.py --binary target/debug/nexus --library library
+```
+The local browser now displays verified plain-text documents, author fingerprints, declared sources and links to parent revisions. Untrusted document content is escaped; previews are limited to 100,000 characters. Binary attachments show verified size and can be extracted using the CLI. No HTML/JavaScript from documents is executed. The browser remains local-only and read-only. No mobile application or general-purpose PDF/EPUB renderer is included.
