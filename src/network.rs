@@ -10,7 +10,8 @@ pub(crate) fn configure(s: &TcpStream) -> io::Result<()> {
 fn send(s: &mut impl Write, data: &[u8]) -> io::Result<()> {
     if data.len() > MAX_OBJECT_BYTES { return Err(invalid("frame too large")); }
     s.write_all(&(data.len() as u32).to_be_bytes())?;
-    s.write_all(data)
+    s.write_all(data)?;
+    s.flush()
 }
 fn recv(s: &mut impl Read, limit: usize) -> io::Result<Vec<u8>> {
     let mut n = [0u8;4];
@@ -57,6 +58,7 @@ pub(crate) fn pull_protocol<S:Read+Write>(s:&mut S,root:&Path)->io::Result<usize
     std::fs::create_dir_all(root)?;
     let local: BTreeSet<_> = list(root)?.into_iter().collect();
     s.write_all(MAGIC)?;
+    s.flush()?;
     let ids: Vec<String> = serde_json::from_slice(&recv(s, MAX_IDS*68+2)?).map_err(io::Error::other)?;
     let unique: BTreeSet<_> = ids.iter().collect();
     if ids.len()>MAX_IDS || unique.len()!=ids.len() || ids.iter().any(|id| !valid_id(id)) {
