@@ -1,3 +1,6 @@
+pub mod knowledge;
+pub mod provenance;
+
 use std::{fs, io, path::Path};
 
 fn invalid(msg: &str) -> io::Error {
