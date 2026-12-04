@@ -12,6 +12,7 @@ def main():
     p.add_argument("--port",type=int,default=8080)
     p.add_argument("--model")
     p.add_argument("--model-registry",type=pathlib.Path)
+    p.add_argument("--publish-key",type=pathlib.Path)
     p.add_argument("--embedding-index",type=pathlib.Path)
     p.add_argument("--embedding-model")
     a=p.parse_args()
@@ -24,6 +25,7 @@ def main():
     a.library.mkdir(parents=True,exist_ok=True)
     command=[sys.executable,str(root/"tools"/"hub.py"),"--binary",str(binary),"--library",str(a.library.resolve()),"--port",str(a.port)]
     if a.model:command.extend(["--model",a.model])
+    if a.publish_key:command.extend(["--publish-key",str(a.publish_key.resolve())])
     if a.model_registry:command.extend(["--model-registry",str(a.model_registry.resolve())])
     if bool(a.embedding_index)!=bool(a.embedding_model):p.error("embedding options must be paired")
     if a.embedding_index:command.extend(["--embedding-index",str(a.embedding_index.resolve()),"--embedding-model",a.embedding_model])

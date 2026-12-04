@@ -12,6 +12,8 @@ import assistant
 import translate
 import registry
 import api
+import publishing
+import secrets
 
 PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -39,7 +41,9 @@ def document_html(doc):
     parents="".join('<li><a href="/document?id='+esc(parent)+'">'+esc(parent)+'</a></li>' for parent in doc["parents"] if len(parent)==64 and all(c in "0123456789abcdef" for c in parent))
     return '<p><a href="/">Back</a></p>'+heading+body+"<h3>Declared sources</h3><ul>"+sources+"</ul><h3>Parent revisions</h3><ul>"+parents+"</ul>"
 
-def make_handler(binary, library, model=None, model_registry=None, embedding_index=None, embedding_model=None):
+def make_handler(binary, library, model=None, model_registry=None, embedding_index=None, embedding_model=None, publish_key=None):
+    signing_key=publishing.key_path(publish_key,library) if publish_key else None
+    csrf=secrets.token_hex(32)
     if bool(embedding_index)!=bool(embedding_model):raise ValueError("embedding options must be paired")
     registry_root=pathlib.Path(model_registry) if model_registry is not None else pathlib.Path(library).parent/"models"
     def run(*args):
@@ -67,6 +71,37 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
             self.send_header("Content-Security-Policy","default-src 'none'; frame-ancestors 'none'")
             self.end_headers()
             self.wfile.write(body)
+        def do_POST(self):
+            allowed_hosts={f"127.0.0.1:{self.server.server_port}",f"localhost:{self.server.server_port}"}
+            host=self.headers.get("Host")
+            if self.path!="/compose" or signing_key is None:
+                self.send_error(404)
+                return
+            if host not in allowed_hosts or self.headers.get("Origin")!="http://"+host or self.headers.get("Sec-Fetch-Site")=="cross-site":
+                self.send_error(403)
+                return
+            if self.headers.get_content_type()!="application/x-www-form-urlencoded" or self.headers.get("Transfer-Encoding"):
+                self.send_error(415)
+                return
+            try:
+                length=int(self.headers.get("Content-Length","0"))
+                if not 0<length<=publishing.MAX_BODY:raise ValueError("invalid body length")
+                self.connection.settimeout(15)
+                raw=self.rfile.read(length)
+                if len(raw)!=length:raise ValueError("incomplete body")
+                fields=publishing.parse(raw)
+                if not secrets.compare_digest(fields.get("csrf",""),csrf):
+                    self.send_error(403)
+                    return
+                ident=publishing.publish(binary,library,signing_key,fields)
+            except (OSError,ValueError,subprocess.SubprocessError):
+                self.send_error(400,"Publication failed")
+                return
+            self.send_response(303)
+            self.send_header("Location","/document?id="+ident)
+            self.send_header("Cache-Control","no-store")
+            self.send_header("Content-Length","0")
+            self.end_headers()
         def do_GET(self):
             if self.headers.get("Host") not in {f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"}:
                 self.send_error(403)
@@ -135,6 +170,9 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
                             error="Invalid request or phrasebook unavailable."
                     content=workspace.translation_view(fields,result,error)
                     title="Translate"
+                elif route=="/compose" and signing_key is not None:
+                    content=workspace.compose(csrf)
+                    title="Publish"
                 elif route=="/models":
                     content=workspace.models(registry.inventory(registry_root),registry.active(registry_root))
                     title="AI models"
@@ -156,7 +194,7 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
                 else:
                     self.send_error(404)
                     return
-                body=workspace.page(title,route,content,version).encode()
+                body=workspace.page(title,route,content,version,publishing_enabled=signing_key is not None).encode()
             except (OSError,ValueError,subprocess.SubprocessError):
                 self.send_error(503,"Local library unavailable")
                 return
@@ -180,8 +218,9 @@ def main():
     parser.add_argument("--model-registry",type=pathlib.Path,help="Local model registry directory")
     parser.add_argument("--embedding-index",type=pathlib.Path)
     parser.add_argument("--embedding-model")
+    parser.add_argument("--publish-key",type=pathlib.Path,help="Explicitly enable local signing using a dedicated raw key")
     args=parser.parse_args()
-    server=HTTPServer(("127.0.0.1",args.port),make_handler(args.binary.resolve(strict=True),args.library.resolve(),args.model,args.model_registry,args.embedding_index,args.embedding_model))
+    server=HTTPServer(("127.0.0.1",args.port),make_handler(args.binary.resolve(strict=True),args.library.resolve(),args.model,args.model_registry,args.embedding_index,args.embedding_model,args.publish_key))
     print(f"NEXUS Hub: http://127.0.0.1:{server.server_port}")
     server.serve_forever()
 
