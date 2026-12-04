@@ -123,3 +123,10 @@ The local browser now displays verified plain-text documents, author fingerprint
 
 ## v0.15–0.16: local workspace
 The CLI adds browse LIB OFFSET LIMIT and version. The responsive browser provides overview, library paging, document reading, retrieval-only assistant, integer verification, integrity audit and network instructions. Counts and results come from the Rust CLI. Run cargo build and python3 tools/hub.py --binary target/debug/nexus --library library. The browser remains loopback-only and read-only. No live peer telemetry, generated answers or mobile native application in this interface.
+
+## v0.17: offline knowledge bundles
+```sh
+python3 tools/bundle.py --binary target/debug/nexus export library knowledge.nexus.zip
+python3 tools/bundle.py --binary target/debug/nexus import knowledge.nexus.zip restored
+```
+Bundles are transport containers, not encrypted archives. Only content you intend to share belongs in them. Export audits the library, import checks path names, sizes and duplicates and uses a separate temporary staging directory before Rust audits and imports signed revisions. Limits: 8192 entries, 64 MiB per entry, 2 GiB total. Use a quiescent source library while exporting. The bundle format preserves signed revisions and attachment dependencies, not keys or trust policies.

@@ -1,0 +1,36 @@
+import pathlib
+import subprocess
+import tempfile
+import sys
+import zipfile
+import bundle
+
+def main(binary):
+    binary=pathlib.Path(binary).resolve(strict=True)
+    with tempfile.TemporaryDirectory() as name:
+        root=pathlib.Path(name)
+        source=root/"source"
+        dest=root/"dest"
+        key=root/"key"
+        lesson=root/"lesson.txt"
+        lesson.write_text("Offline educational knowledge",encoding="utf-8")
+        bundle.command(binary,"keygen",key)
+        revision=bundle.command(binary,"publish",source,key,"Lesson",lesson).strip()
+        archive=root/"library.nexus.zip"
+        assert bundle.export_bundle(binary,source,archive)==2
+        assert "Imported 1 revisions" in bundle.import_bundle(binary,archive,dest)
+        assert "Imported 0 revisions" in bundle.import_bundle(binary,archive,dest)
+        assert "Offline educational knowledge" in bundle.command(binary,"read-document",dest,revision)
+        bad=root/"bad.zip"
+        with zipfile.ZipFile(bad,"w") as z:z.writestr("../escape","bad")
+        try:bundle.import_bundle(binary,bad,dest)
+        except ValueError:pass
+        else:raise AssertionError("unsafe ZIP accepted")
+        corrupt=root/"corrupt.zip"
+        with zipfile.ZipFile(archive) as original,zipfile.ZipFile(corrupt,"w") as z:
+            for n in original.namelist():z.writestr(n,b"tampered" if n.startswith("objects/") else original.read(n))
+        try:bundle.import_bundle(binary,corrupt,dest)
+        except subprocess.CalledProcessError:pass
+        else:raise AssertionError("corruption accepted")
+    print("Offline bundle smoke test passed")
+if __name__=="__main__":main(sys.argv[1])
