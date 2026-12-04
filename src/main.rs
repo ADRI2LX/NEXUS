@@ -96,6 +96,14 @@ fn main()->io::Result<()>{
         [_,cmd,root] if cmd=="heads"=>json(&history(root)?.heads()?)?,
         [_,cmd,root,query] if cmd=="search-vector"=>json(&nexus::vector::search(&history(root)?,query,20)?)?,
         [_,cmd,root,query] if cmd=="search"=>json(&search::search(&history(root)?,query,20)?)?,
+        [_,cmd,src,dst,heads @ ..] if cmd=="plan-exchange"=>{
+            let (source,dest)=separate_histories(src,dst)?;
+            json(&nexus::exchange::plan(&source,&dest,heads)?)?;
+        },
+        [_,cmd,src,dst,heads @ ..] if cmd=="exchange"=>{
+            let (source,dest)=separate_histories(src,dst)?;
+            println!("Imported {} revisions",nexus::exchange::transfer(&source,&dest,heads)?);
+        },
         [_,cmd,src,dst] if cmd=="sync-history"=>println!("Imported {} revisions",history(dst)?.import(&history(src)?)?),
         [_,cmd,path,id,status] if cmd=="trust"=>{
             let status=match status.as_str(){"trusted"=>nexus::trust::Status::Trusted,"blocked"=>nexus::trust::Status::Blocked,"unknown"=>nexus::trust::Status::Unknown,_=>return Err(err("invalid trust status"))};
@@ -133,7 +141,7 @@ fn main()->io::Result<()>{
             network::serve(TcpListener::bind(addr(ip)?)?,Path::new(root))?;
         },
         [_,cmd,root,ip] if cmd=="pull"=>println!("Copied {} objects",network::pull(addr(ip)?,Path::new(root))?),
-        _=>return Err(err("Usage: nexus encrypt-backup INPUT OUTPUT | decrypt-backup INPUT OUTPUT | search-vector LIB QUERY | trace LIB REVISION | version | browse LIB OFFSET LIMIT | read-document LIB REVISION | publish-attachment LIB KEY TITLE FILE [PARENT ...] | extract-attachment LIB REVISION FILE | index LIB DB | search-index DB QUERY | verify-quote LIB REVISION QUOTE POLICY | meta-publish LIB KEY TITLE PATCH [PARENT ...] | meta-view LIB HEAD ... | audit LIB | add-large STORE FILE | extract-large STORE ID FILE | pull-library-tls STAGING DEST OBJECTS_ADDR REVISIONS_ADDR SERVER_NAME CA CERT KEY | add STORE FILE | list STORE | sync SOURCE DEST | keygen-protected KEY | keygen KEY | publish LIB KEY TITLE FILE [--parent ID] [--source URL] | inspect LIB ID | heads LIB | search LIB QUERY | sync-history SOURCE DEST | trust POLICY AUTHOR STATUS | assess LIB ID POLICY | verify-wasm FILE EXPECTED | verify-arithmetic EXPR EXPECTED | pull-library STAGING DEST OBJECTS_ADDR REVISIONS_ADDR | serve-tls STORE IP:PORT CA CERT KEY | pull-tls STORE IP:PORT SERVER_NAME CA CERT KEY | serve-public STORE IP:PORT | pull STORE IP:PORT")),
+        _=>return Err(err("Usage: nexus plan-exchange SOURCE DEST REVISION... | exchange SOURCE DEST REVISION... | encrypt-backup INPUT OUTPUT | decrypt-backup INPUT OUTPUT | search-vector LIB QUERY | trace LIB REVISION | version | browse LIB OFFSET LIMIT | read-document LIB REVISION | publish-attachment LIB KEY TITLE FILE [PARENT ...] | extract-attachment LIB REVISION FILE | index LIB DB | search-index DB QUERY | verify-quote LIB REVISION QUOTE POLICY | meta-publish LIB KEY TITLE PATCH [PARENT ...] | meta-view LIB HEAD ... | audit LIB | add-large STORE FILE | extract-large STORE ID FILE | pull-library-tls STAGING DEST OBJECTS_ADDR REVISIONS_ADDR SERVER_NAME CA CERT KEY | add STORE FILE | list STORE | sync SOURCE DEST | keygen-protected KEY | keygen KEY | publish LIB KEY TITLE FILE [--parent ID] [--source URL] | inspect LIB ID | heads LIB | search LIB QUERY | sync-history SOURCE DEST | trust POLICY AUTHOR STATUS | assess LIB ID POLICY | verify-wasm FILE EXPECTED | verify-arithmetic EXPR EXPECTED | pull-library STAGING DEST OBJECTS_ADDR REVISIONS_ADDR | serve-tls STORE IP:PORT CA CERT KEY | pull-tls STORE IP:PORT SERVER_NAME CA CERT KEY | serve-public STORE IP:PORT | pull STORE IP:PORT")),
     }
     Ok(())
 }
