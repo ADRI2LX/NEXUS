@@ -1,0 +1,51 @@
+"""End-to-end HTTP smoke test for the local read-only browser."""
+import pathlib
+import subprocess
+import sys
+import tempfile
+import threading
+import urllib.request
+import urllib.error
+from http.server import HTTPServer
+import hub
+
+def main(binary):
+    binary=pathlib.Path(binary).resolve(strict=True)
+    with tempfile.TemporaryDirectory() as root:
+        root=pathlib.Path(root)
+        library=root/"library"
+        key=root/"key"
+        document=root/"lesson.txt"
+        document.write_text("Water and science. <script>untrusted</script>",encoding="utf-8")
+        def run(*args):
+            return subprocess.run([str(binary),*map(str,args)],check=True,capture_output=True,text=True,timeout=30).stdout.strip()
+        run("keygen",key)
+        revision=run("publish",library,key,"Water lesson",document,"--source","https://example.org")
+        with HTTPServer(("127.0.0.1",0),hub.make_handler(binary,library)) as server:
+            worker=threading.Thread(target=server.serve_forever,daemon=True)
+            worker.start()
+            url=f"http://127.0.0.1:{server.server_port}"
+            opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            def request(path,host=None):
+                req=urllib.request.Request(url+path,headers={"Host":host} if host else {})
+                try:
+                    with opener.open(req,timeout=30) as response:
+                        return response.status,response.read().decode(),response.headers
+                except urllib.error.HTTPError as e:
+                    return e.code,"",e.headers
+            try:
+                status,body,_=request("/?q=water")
+                assert status==200 and revision in body and "Read document" in body
+                status,body,headers=request("/document?id="+revision)
+                assert status==200 and "Water and science" in body and "&lt;script&gt;" in body
+                assert "<script>" not in body and "https://example.org" in body
+                assert headers.get("Content-Security-Policy")
+                assert request("/document?id=bad")[0]==400
+                assert request("/",host="untrusted.invalid")[0]==403
+            finally:
+                server.shutdown()
+                worker.join(timeout=5)
+    print("NEXUS browser smoke test passed")
+
+if __name__=="__main__":
+    main(sys.argv[1])
