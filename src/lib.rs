@@ -1,3 +1,4 @@
+pub mod graph;
 pub mod library;
 pub mod reader;
 pub mod attachments;
