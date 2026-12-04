@@ -1,0 +1,60 @@
+"""Mutual TLS smoke test with ephemeral certificates, local sockets only."""
+import pathlib
+import socket
+import ssl
+import subprocess
+import tempfile
+import time
+import sys
+
+def main(binary):
+    binary=str(pathlib.Path(binary).resolve(strict=True))
+    with tempfile.TemporaryDirectory() as name:
+        root=pathlib.Path(name)
+        def openssl(*args):
+            subprocess.run(["openssl",*args],cwd=root,check=True,capture_output=True,timeout=30)
+        openssl("req","-x509","-newkey","rsa:2048","-nodes","-keyout","ca.key","-out","ca.pem","-subj","/CN=Nexus Test CA","-days","2","-addext","basicConstraints=critical,CA:TRUE","-addext","keyUsage=critical,keyCertSign,cRLSign")
+        for role,eku in (("server","serverAuth"),("client","clientAuth")):
+            openssl("req","-new","-newkey","rsa:2048","-nodes","-keyout",role+".key","-out",role+".csr","-subj","/CN=localhost")
+            ext="basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage="+eku+"\n"
+            if role=="server": ext+="subjectAltName=DNS:localhost,IP:127.0.0.1\n"
+            (root/(role+".ext")).write_text(ext)
+            openssl("x509","-req","-in",role+".csr","-CA","ca.pem","-CAkey","ca.key","-CAcreateserial","-out",role+".pem","-days","2","-extfile",role+".ext")
+        def run(*args,check=True):
+            return subprocess.run([binary,*args],cwd=root,check=check,capture_output=True,text=True,timeout=30)
+        (root/"lesson.txt").write_text("NEXUS TLS test")
+        run("add","source","lesson.txt")
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1",0))
+            port=sock.getsockname()[1]
+        address=f"127.0.0.1:{port}"
+        with subprocess.Popen([binary,"serve-tls","source",address,"ca.pem","server.pem","server.key"],cwd=root,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL) as server:
+            try:
+                for attempt in range(50):
+                    if server.poll() is not None:
+                        raise RuntimeError("TLS server exited")
+                    try:
+                        with socket.create_connection(("127.0.0.1",port),timeout=0.2): pass
+                        break
+                    except OSError: time.sleep(0.1)
+                else: raise RuntimeError("TLS server not listening")
+                ctx=ssl.create_default_context(cafile=str(root/"ca.pem"))
+                try:
+                    with socket.create_connection(("127.0.0.1",port),timeout=3) as raw:
+                        with ctx.wrap_socket(raw,server_hostname="localhost") as peer:
+                            peer.sendall(b"NEXUS004")
+                            received=peer.recv(4)
+                            if received: raise AssertionError("unauthenticated peer received inventory")
+                except (ssl.SSLError,ConnectionResetError,BrokenPipeError): pass
+                wrong=run("pull-tls","wrong",address,"wrong.invalid","ca.pem","client.pem","client.key",check=False)
+                assert wrong.returncode!=0,"wrong host accepted"
+                assert "Copied 1 objects" in run("pull-tls","destination",address,"localhost","ca.pem","client.pem","client.key").stdout
+                assert "Copied 0 objects" in run("pull-tls","destination",address,"localhost","ca.pem","client.pem","client.key").stdout
+                assert run("list","source").stdout==run("list","destination").stdout
+            finally:
+                server.terminate()
+                try: server.wait(timeout=5)
+                except subprocess.TimeoutExpired: server.kill()
+    print("TLS smoke test passed")
+if __name__=="__main__":
+    main(sys.argv[1])
