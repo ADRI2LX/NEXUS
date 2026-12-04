@@ -157,3 +157,6 @@ The browser includes Translate, an offline phrasebook interface that returns una
 
 ## v0.26: local model registry
 Register evaluated classifiers with python3 tools/registry.py --root models register neural.json. Use list, show ID and active to inspect the registry. Explicit activate ID requires at least 100 test samples, 80% accuracy and better performance than the reported majority baseline by default. These thresholds are configurable and not proof of suitability. Candidate bytes are content-addressed by SHA-256; evaluation claims are not independently reproduced or attested. Registry activation selects a pointer only and does not modify the Ollama assistant. Keep registry directories under trusted local ownership.
+
+## v0.27: token-aware retrieval
+The default lexical search now folds case and accents, splits words on punctuation, removes common French/English question words when other terms exist, ranks coverage and returns excerpts near matching words. It does not match arbitrary substrings or search binary attachment manifests. Text scanning is limited to 200,000 characters per revision. This is lexical retrieval, not embeddings or semantic reasoning.
