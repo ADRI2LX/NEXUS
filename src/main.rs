@@ -71,12 +71,18 @@ fn main()->io::Result<()>{
             network::pull(addr(revisions)?,&stage.revisions)?;
             println!("Imported {} revisions",history(dst)?.import(&stage)?);
         },
+        [_,cmd,root,ip,ca,cert,key] if cmd=="serve-tls"=>{
+            nexus::secure_network::serve(TcpListener::bind(addr(ip)?)?,Path::new(root),Path::new(ca),Path::new(cert),Path::new(key))?;
+        },
+        [_,cmd,root,ip,name,ca,cert,key] if cmd=="pull-tls"=>{
+            println!("Copied {} objects",nexus::secure_network::pull(addr(ip)?,name,Path::new(root),Path::new(ca),Path::new(cert),Path::new(key))?);
+        },
         [_,cmd,root,ip] if cmd=="serve-public"=>{
             eprintln!("WARNING: public unencrypted read-only store; never use private content.");
             network::serve(TcpListener::bind(addr(ip)?)?,Path::new(root))?;
         },
         [_,cmd,root,ip] if cmd=="pull"=>println!("Copied {} objects",network::pull(addr(ip)?,Path::new(root))?),
-        _=>return Err(err("Usage: nexus add STORE FILE | list STORE | sync SOURCE DEST | keygen KEY | publish LIB KEY TITLE FILE [--parent ID] [--source URL] | inspect LIB ID | heads LIB | search LIB QUERY | sync-history SOURCE DEST | trust POLICY AUTHOR STATUS | assess LIB ID POLICY | verify-wasm FILE EXPECTED | verify-arithmetic EXPR EXPECTED | pull-library STAGING DEST OBJECTS_ADDR REVISIONS_ADDR | serve-public STORE IP:PORT | pull STORE IP:PORT")),
+        _=>return Err(err("Usage: nexus add STORE FILE | list STORE | sync SOURCE DEST | keygen KEY | publish LIB KEY TITLE FILE [--parent ID] [--source URL] | inspect LIB ID | heads LIB | search LIB QUERY | sync-history SOURCE DEST | trust POLICY AUTHOR STATUS | assess LIB ID POLICY | verify-wasm FILE EXPECTED | verify-arithmetic EXPR EXPECTED | pull-library STAGING DEST OBJECTS_ADDR REVISIONS_ADDR | serve-tls STORE IP:PORT CA CERT KEY | pull-tls STORE IP:PORT SERVER_NAME CA CERT KEY | serve-public STORE IP:PORT | pull STORE IP:PORT")),
     }
     Ok(())
 }
