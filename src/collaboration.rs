@@ -4,7 +4,8 @@ use crate::{get,put,invalid,history::History,knowledge::{Revision,SignedRevision
 use ed25519_dalek::SigningKey;
 use serde::{Serialize,Deserialize};
 use std::{collections::{BTreeMap,BTreeSet},io};
-const MAX_REVISIONS:usize=4096;
+const MAX_REVISIONS:usize=512;
+const MAX_PATCH_BYTES:usize=1024*1024;
 #[derive(Debug,Serialize,Deserialize)]
 pub struct Patch{
     pub format:String,
@@ -25,7 +26,9 @@ pub struct Value{pub revision:String,pub value:Option<String>}
 pub fn publish(h:&History,key:&SigningKey,title:String,parents:Vec<String>,patch:Patch)->io::Result<String>{
     patch.validate()?;
     if !parents.is_empty(){ materialize(h,&parents)?; }
-    let object=put(&h.objects,&serde_json::to_vec(&patch).map_err(io::Error::other)?)?;
+    let bytes=serde_json::to_vec(&patch).map_err(io::Error::other)?;
+    if bytes.len()>MAX_PATCH_BYTES{return Err(invalid("patch too large"));}
+    let object=put(&h.objects,&bytes)?;
     h.append(&SignedRevision::sign(Revision{title,object,parents,sources:vec![]},key))
 }
 pub fn materialize(h:&History,heads:&[String])->io::Result<BTreeMap<String,Vec<Value>>>{
@@ -35,7 +38,9 @@ pub fn materialize(h:&History,heads:&[String])->io::Result<BTreeMap<String,Vec<V
         if nodes.contains_key(&id){continue;}
         if nodes.len()>=MAX_REVISIONS{return Err(invalid("metadata history exceeds limit"));}
         let r=h.read(&id)?;
-        let patch:Patch=serde_json::from_slice(&get(&h.objects,&r.revision.object)?).map_err(io::Error::other)?;
+        let bytes=get(&h.objects,&r.revision.object)?;
+        if bytes.len()>MAX_PATCH_BYTES{return Err(invalid("patch too large"));}
+        let patch:Patch=serde_json::from_slice(&bytes).map_err(io::Error::other)?;
         patch.validate()?;
         todo.extend(r.revision.parents.iter().cloned());
         nodes.insert(id,(r.revision.parents,patch.fields));
