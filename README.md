@@ -103,3 +103,12 @@ python3 tools/learning.py train --train examples/learning/train.jsonl --test exa
 python3 tools/learning.py predict --model candidate.json "river water"
 ```
 The Python standard-library implementation trains a small multinomial naive Bayes text classifier. Training and test datasets use explicit separate JSONL files with text and label fields; normalized duplicates and exact overlap are rejected. Reports record SHA-256 dataset fingerprints, accuracy, balanced accuracy, per-class recall, confusion matrix, majority baseline and abstentions. The model is a candidate, never automatically promoted. Example data are synthetic smoke-test fixtures, not evidence of real-world performance. No LLM is trained or updated by this pipeline.
+
+## v0.13: signed large attachments
+```sh
+cargo run -- publish-attachment library author.key "Video lesson" video.mp4
+cargo run -- sync-history library backup
+cargo run -- extract-attachment backup REVISION_ID restored.mp4
+cargo run -- audit backup
+```
+A reserved signed source marker identifies a chunk manifest without breaking existing v1 signatures. Import copies and verifies all required chunks before publishing a revision; extraction checks the whole file. A damaged already-imported attachment is reported, not silently repaired. Catalog/search currently index the manifest as text, not the binary media. The network inventory limit still applies; no video decoding or playback is included.
