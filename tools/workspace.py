@@ -36,7 +36,7 @@ def assistant_view(q,result,model=None,embedding_model=None):
     notice=("Local generation enabled: "+esc(model)+". Generated output is unverified.") if model else "Retrieval mode: no generated answer. Start the hub with --model to enable installed local Ollama generation."
     body='<h1>Knowledge assistant</h1><div class="notice">'+notice+'</div><p class="muted">Retrieval: '+(esc(embedding_model)+" · neural embeddings" if embedding_model else "local lexical search")+'</p>'+form(q,"/assistant")
     if result is not None:
-        body+='<div class="panel"><h2>'+("Generated answer · unverified" if result["mode"]=="local_generation" else "Retrieved evidence")+'</h2><p>'+esc(result["answer"])+'</p></div>'+cards([dict(id=x["revision_id"],title=x["title"],excerpt=x["excerpt"]) for x in result["sources"]])
+        body+='<div class="panel"><h2>'+("Generated answer · unverified" if result["mode"]=="local_generation" else "Retrieved evidence")+'</h2><p>'+esc(result["answer"])+'</p></div>'+cards([dict(id=x["revision_id"],title=x["title"],excerpt=x["excerpt"]+((" · Author policy: "+x["author_status"]) if "author_status" in x else "")) for x in result["sources"]])
     if result is not None and result.get("citation_check"):
         check=result["citation_check"]
         body+='<div class="panel"><h3>Citation ID check</h3><p>'+esc(len(check["known"]))+' known · '+esc(len(check["unknown"]))+' unknown IDs. '+("No full revision ID cited." if check["missing"] else "")+'</p><small>Matching IDs do not verify factual claims.</small></div>'

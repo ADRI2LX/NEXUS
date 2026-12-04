@@ -41,7 +41,8 @@ def document_html(doc):
     parents="".join('<li><a href="/document?id='+esc(parent)+'">'+esc(parent)+'</a></li>' for parent in doc["parents"] if len(parent)==64 and all(c in "0123456789abcdef" for c in parent))
     return '<p><a href="/">Back</a></p>'+heading+body+"<h3>Declared sources</h3><ul>"+sources+"</ul><h3>Parent revisions</h3><ul>"+parents+"</ul>"
 
-def make_handler(binary, library, model=None, model_registry=None, embedding_index=None, embedding_model=None, publish_key=None):
+def make_handler(binary, library, model=None, model_registry=None, embedding_index=None, embedding_model=None, publish_key=None, trust_policy=None, trusted_only=False):
+    if trusted_only and trust_policy is None:raise ValueError("trusted-only requires policy")
     signing_key=publishing.key_path(publish_key,library) if publish_key else None
     csrf=secrets.token_hex(32)
     if bool(embedding_index)!=bool(embedding_model):raise ValueError("embedding options must be paired")
@@ -90,7 +91,7 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
                 raw=self.rfile.read(length)
                 if len(raw)!=length:raise ValueError("incomplete body")
                 fields=publishing.parse(raw)
-                if not secrets.compare_digest(fields.get("csrf",""),csrf):
+                if not publishing.ID.fullmatch(fields.get("csrf","")) or not secrets.compare_digest(fields["csrf"],csrf):
                     self.send_error(403)
                     return
                 ident=publishing.publish(binary,library,signing_key,fields)
@@ -140,7 +141,7 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
                     content=workspace.library(data,q,offset,mode)
                     title="Library"
                 elif route=="/assistant":
-                    content=workspace.assistant_view(q,assistant.answer(binary,library,q,model,embedding_index,embedding_model) if q.strip() else None,model,embedding_model)
+                    content=workspace.assistant_view(q,assistant.answer(binary,library,q,model,embedding_index,embedding_model,trust_policy=trust_policy,trusted_only=trusted_only) if q.strip() else None,model,embedding_model)
                     title="Assistant"
                 elif route=="/verification":
                     fields={k:params[k][0] for k in ("expr","expected") if k in params}
@@ -202,7 +203,7 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
             self.send_header("Content-Type","text/html; charset=utf-8")
             self.send_header("Content-Length",str(len(body)))
             self.send_header("Cache-Control","no-store")
-            self.send_header("Referrer-Policy","no-referrer")
+            self.send_header("Referrer-Policy","same-origin" if route=="/compose" else "no-referrer")
             self.send_header("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
             self.send_header("X-Content-Type-Options","nosniff")
             self.end_headers()
@@ -219,8 +220,10 @@ def main():
     parser.add_argument("--embedding-index",type=pathlib.Path)
     parser.add_argument("--embedding-model")
     parser.add_argument("--publish-key",type=pathlib.Path,help="Explicitly enable local signing using a dedicated raw key")
+    parser.add_argument("--trust-policy",type=pathlib.Path)
+    parser.add_argument("--trusted-only",action="store_true")
     args=parser.parse_args()
-    server=HTTPServer(("127.0.0.1",args.port),make_handler(args.binary.resolve(strict=True),args.library.resolve(),args.model,args.model_registry,args.embedding_index,args.embedding_model,args.publish_key))
+    server=HTTPServer(("127.0.0.1",args.port),make_handler(args.binary.resolve(strict=True),args.library.resolve(),args.model,args.model_registry,args.embedding_index,args.embedding_model,args.publish_key,args.trust_policy,args.trusted_only))
     print(f"NEXUS Hub: http://127.0.0.1:{server.server_port}")
     server.serve_forever()
 

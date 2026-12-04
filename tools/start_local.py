@@ -13,6 +13,8 @@ def main():
     p.add_argument("--model")
     p.add_argument("--model-registry",type=pathlib.Path)
     p.add_argument("--publish-key",type=pathlib.Path)
+    p.add_argument("--trust-policy",type=pathlib.Path)
+    p.add_argument("--trusted-only",action="store_true")
     p.add_argument("--embedding-index",type=pathlib.Path)
     p.add_argument("--embedding-model")
     a=p.parse_args()
@@ -26,6 +28,9 @@ def main():
     command=[sys.executable,str(root/"tools"/"hub.py"),"--binary",str(binary),"--library",str(a.library.resolve()),"--port",str(a.port)]
     if a.model:command.extend(["--model",a.model])
     if a.publish_key:command.extend(["--publish-key",str(a.publish_key.resolve())])
+    if a.trusted_only and not a.trust_policy:p.error("trusted-only requires policy")
+    if a.trust_policy:command.extend(["--trust-policy",str(a.trust_policy.resolve())])
+    if a.trusted_only:command.append("--trusted-only")
     if a.model_registry:command.extend(["--model-registry",str(a.model_registry.resolve())])
     if bool(a.embedding_index)!=bool(a.embedding_model):p.error("embedding options must be paired")
     if a.embedding_index:command.extend(["--embedding-index",str(a.embedding_index.resolve()),"--embedding-model",a.embedding_model])
