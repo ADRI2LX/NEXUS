@@ -7,6 +7,8 @@ import subprocess
 from string import Template
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlsplit, parse_qs
+import workspace
+import assistant
 
 PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -38,6 +40,10 @@ def make_handler(binary, library):
     def run(*args):
         completed = subprocess.run([str(binary), *args], capture_output=True, timeout=20, check=True, text=True)
         return json.loads(completed.stdout)
+    version=subprocess.run([str(binary),"version"],capture_output=True,text=True,check=True,timeout=10).stdout.strip()
+    def report(*args):
+        p=subprocess.run([str(binary),*args],capture_output=True,text=True,timeout=30)
+        return json.loads(p.stdout)
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             if self.headers.get("Host") not in {f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"}:
@@ -47,17 +53,44 @@ def make_handler(binary, library):
             params=parse_qs(parsed.query)
             q=params.get("q",[""])[0][:200]
             try:
-                if parsed.path=="/":
-                    hits=run("search",str(library),q) if q.strip() else []
-                    content="".join(
-                        '<article><h2>'+html.escape(h["title"])+'</h2><p>'+html.escape(h["excerpt"])+'</p><small>Revision: '+html.escape(h["id"])+'</small><p><a href="/revision?id='+html.escape(h["id"],quote=True)+'">Inspect signed revision</a> · <a href="/document?id='+html.escape(h["id"],quote=True)+'">Read document</a></p></article>'
-                        for h in hits
-                    ) or "<p>No results. Enter a search term.</p>"
+                route=parsed.path
+                if route=="/" and not q.strip():
+                    content=workspace.overview(run("browse",str(library),"0","6"),run("heads",str(library)))
+                    title="Overview"
+                elif route in ("/","/library"):
+                    offset=int(params.get("offset",["0"])[0])
+                    if offset<0 or offset>1000000:raise ValueError("offset")
+                    data={"entries":run("search",str(library),q)} if q.strip() else run("browse",str(library),str(offset),"20")
+                    content=workspace.library(data,q,offset)
+                    title="Library"
+                elif route=="/assistant":
+                    content=workspace.assistant_view(q,assistant.answer(binary,library,q) if q.strip() else None)
+                    title="Assistant"
+                elif route=="/verification":
+                    fields={k:params[k][0] for k in ("expr","expected") if k in params}
+                    result=None
+                    error=None
+                    if fields:
+                        try:
+                            expr=fields.get("expr","")
+                            expected=fields.get("expected","")
+                            if len(expr)>4096 or len(expected)>24:raise ValueError("limit")
+                            result=report("verify-arithmetic",expr,expected)
+                        except (ValueError,subprocess.SubprocessError):error="Invalid expression or expected integer."
+                    content=workspace.verification(fields,result,error)
+                    title="Verification"
+                elif route=="/integrity":
+                    content=workspace.integrity(report("audit",str(library)))
+                    title="Integrity"
+                elif route=="/network":
+                    content=workspace.network()
+                    title="Network"
                 elif parsed.path in ("/revision","/document"):
                     rid=params.get("id",[""])[0]
                     if len(rid)!=64 or any(c not in "0123456789abcdef" for c in rid):
                         self.send_error(400)
                         return
+                    title="Document" if parsed.path=="/document" else "Revision"
                     if parsed.path=="/document":
                         content=document_html(run("read-document",str(library),rid))
                     else:
@@ -65,7 +98,7 @@ def make_handler(binary, library):
                 else:
                     self.send_error(404)
                     return
-                body=Template(PAGE).substitute(query=html.escape(q,quote=True),content=content).encode()
+                body=workspace.page(title,route,content,version).encode()
             except (OSError,ValueError,subprocess.SubprocessError):
                 self.send_error(503,"Local library unavailable")
                 return

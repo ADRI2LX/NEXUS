@@ -120,3 +120,6 @@ cargo build
 python3 tools/hub.py --binary target/debug/nexus --library library
 ```
 The local browser now displays verified plain-text documents, author fingerprints, declared sources and links to parent revisions. Untrusted document content is escaped; previews are limited to 100,000 characters. Binary attachments show verified size and can be extracted using the CLI. No HTML/JavaScript from documents is executed. The browser remains local-only and read-only. No mobile application or general-purpose PDF/EPUB renderer is included.
+
+## v0.15–0.16: local workspace
+The CLI adds browse LIB OFFSET LIMIT and version. The responsive browser provides overview, library paging, document reading, retrieval-only assistant, integer verification, integrity audit and network instructions. Counts and results come from the Rust CLI. Run cargo build and python3 tools/hub.py --binary target/debug/nexus --library library. The browser remains loopback-only and read-only. No live peer telemetry, generated answers or mobile native application in this interface.
