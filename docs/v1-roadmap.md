@@ -14,7 +14,7 @@ This is a living scope ledger, not a completion percentage. Implemented means so
 | Language | phrasebook, optional PC translation engine | measured multilingual model quality, native speech/translation |
 | Design | responsive local workspace, Android/iOS native screens | coherent navigation, accessibility, responsive device tests, localization |
 | Mobile | signed text import/export, authoring, learning, evidence, transfer, backup and update checks | physical acceptance, full history/files, power/resource tests and secure key recovery |
-| Desktop | packaged local workspace for three OSes | signed platform installers, recovery, native shell |
+| Desktop | packaged local workspace for three OSes, portable archives and unsigned integrity evidence | signed platform installers, recovery, native shell |
 | Update | signed manifest, verified downloader CLI, native file verifier | trusted release signing identity, real release assets, secure staged install and recovery |
 | Performance | bounded input, storage, transport | benchmarks on representative hardware and large datasets |
 | Ecosystem | local API and Python SDK | versioned extension contracts, permissions, more SDKs |
