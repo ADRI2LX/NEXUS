@@ -37,3 +37,11 @@ jobs:
       - run: rustup toolchain install stable
       - run: cargo +stable test --all-targets
       - run: cargo +stable check --all-targets
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pillow
+      - run: python -m unittest discover -s tools -p 'test_*.py'
+      - run: python tools/hub_smoke.py target/debug/nexus
+      - run: python tools/publish_smoke.py target/debug/nexus
+      - run: python tools/bundle_smoke.py target/debug/nexus
