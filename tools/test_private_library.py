@@ -1,0 +1,21 @@
+import unittest
+from unittest.mock import Mock
+import private_library as p
+
+class PrivateLibraryTest(unittest.TestCase):
+    def test_form_rejects_duplicate_secret_and_invalid_id(self):
+        self.assertEqual(p.parse(b"csrf=token&action=browse&offset=0","token"),{"action":"browse","offset":0,"limit":20})
+        for raw in (b"csrf=token&action=read&id=../secret",b"csrf=token&action=lock&extra=x",b"csrf=token&csrf=token&action=lock"):
+            with self.assertRaises(ValueError):p.parse(raw,"token")
+        with self.assertRaises(PermissionError):p.parse(b"csrf=bad&action=lock","token")
+    def test_locked_view_and_post_only_escaped_results(self):
+        session=Mock(is_locked=False)
+        result={"entries":[{"title":"<script>private","id":"a"*64}],"offset":0,"total":1}
+        html=p.view(session,"token",{"action":"browse"},result)
+        self.assertIn("&lt;script&gt;private",html)
+        self.assertNotIn("<script>",html)
+        self.assertIn('method="post"',html)
+        self.assertNotIn("?id=",html)
+        session.is_locked=True
+        self.assertNotIn("private&lt;",p.view(session,"token"))
+        self.assertIn("Restart",p.view(session,"token"))

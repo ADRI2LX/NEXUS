@@ -47,7 +47,9 @@ def document_html(doc):
     parents="".join('<li><a href="/document?id='+esc(parent)+'">'+esc(parent)+'</a></li>' for parent in doc["parents"] if len(parent)==64 and all(c in "0123456789abcdef" for c in parent))
     return '<p><a href="/">Back</a></p>'+heading+body+"<h3>Declared sources</h3><ul>"+sources+"</ul><h3>Parent revisions</h3><ul>"+parents+"</ul>"
 
-def make_handler(binary, library, model=None, model_registry=None, embedding_index=None, embedding_model=None, publish_key=None, trust_policy=None, trusted_only=False, workspace_db=None, peer_registry=None, workspace_store=None):
+import private_library
+
+def make_handler(binary, library, model=None, model_registry=None, embedding_index=None, embedding_model=None, publish_key=None, trust_policy=None, trusted_only=False, workspace_db=None, peer_registry=None, workspace_store=None, signed_library_session=None):
     if peer_registry is not None:
         peer_registry=pathlib.Path(peer_registry).absolute()
         if peer_registry.is_symlink() or not peer_registry.is_file() or peer_registry.resolve().is_relative_to(pathlib.Path(library).resolve()):raise ValueError("peer registry must be a private regular file outside the library")
@@ -94,7 +96,7 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
             self.send_header("Content-Type","text/html; charset=utf-8")
             self.send_header("Content-Length",str(len(data)))
             self.send_header("Cache-Control","no-store")
-            self.send_header("Referrer-Policy","same-origin" if route in ("/compose","/ide","/ide/edit","/ide/history","/updates","/security") else "no-referrer")
+            self.send_header("Referrer-Policy","same-origin" if route in ("/compose","/ide","/ide/edit","/ide/history","/updates","/security","/private-library") else "no-referrer")
             self.send_header("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
             self.send_header("X-Content-Type-Options","nosniff")
             self.end_headers()
@@ -192,7 +194,35 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
             except (OSError,ValueError,subprocess.SubprocessError):
                 self.html_response(400,workspace.page("Updates","/updates",workspace.updates(version,csrf,error="Invalid or untrusted update manifest."),version,publishing_enabled=signing_key is not None,ide_enabled=ide is not None),"/updates");return
             self.html_response(200,workspace.page("Updates","/updates",content,version,publishing_enabled=signing_key is not None,ide_enabled=ide is not None),"/updates")
+        def private_library_post(self):
+            if signed_library_session is None:self.reject_post(404);return
+            host=self.headers.get("Host")
+            if host not in {f"127.0.0.1:{self.server.server_port}",f"localhost:{self.server.server_port}"} or self.headers.get("Origin")!="http://"+host or self.headers.get("Sec-Fetch-Site")=="cross-site":
+                self.reject_post(403);return
+            if self.headers.get_content_type()!="application/x-www-form-urlencoded" or self.headers.get("Transfer-Encoding"):
+                self.reject_post(415);return
+            try:
+                length=int(self.headers.get("Content-Length","0"))
+                if not 0<length<=32768:raise ValueError("form size")
+                self.connection.settimeout(15);raw=self.rfile.read(length)
+                if len(raw)!=length:raise ValueError("incomplete form")
+                request=private_library.parse(raw,csrf)
+                if request["action"]=="lock":
+                    signed_library_session.close()
+                    content=private_library.view(signed_library_session,csrf)
+                else:
+                    result=signed_library_session.query(request)
+                    content=private_library.view(signed_library_session,csrf,request,result)
+                status=200
+            except PermissionError:
+                self.send_error(403);return
+            except ide_store.Locked:
+                status=423;content=private_library.view(signed_library_session,csrf)
+            except (OSError,ValueError,subprocess.SubprocessError):
+                status=400;content='<h1>Private operation rejected</h1><p>Check the vault and try again.</p><a href="/private-library">Return</a>'
+            self.html_response(status,workspace.page("Encrypted library","/private-library",content,version,publishing_enabled=signing_key is not None,ide_enabled=ide is not None),"/private-library")
         def do_POST(self):
+            if self.path=="/private-library":return self.private_library_post()
             if self.path=="/updates":return self.update_post()
             if self.path=="/ide":return self.ide_post()
             allowed_hosts={f"127.0.0.1:{self.server.server_port}",f"localhost:{self.server.server_port}"}
@@ -290,6 +320,13 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
                         except (ValueError,OSError,subprocess.SubprocessError):science_error="Invalid scientific expression or overflow."
                     content=workspace.verification(fields,result,error,scientific,science_result,science_error)
                     title="Verification"
+                elif route=="/private-library":
+                    if self.headers.get("Sec-Fetch-Site")=="cross-site":
+                        self.send_error(403);return
+                    if parsed.query:
+                        self.send_error(400);return
+                    content=private_library.view(signed_library_session,csrf)
+                    title="Encrypted library"
                 elif route=="/security":
                     if self.headers.get("Sec-Fetch-Site")=="cross-site":
                         self.send_error(403);return
@@ -394,10 +431,20 @@ def main():
     parser.add_argument("--trusted-only",action="store_true")
     parser.add_argument("--workspace-db",type=pathlib.Path,help="Enable private editable project workspace")
     parser.add_argument("--peer-registry",type=pathlib.Path,help="Optional read-only display of an existing local device registry")
+    parser.add_argument("--signed-library-vault",type=pathlib.Path)
+    parser.add_argument("--signed-library-idle-minutes",type=int,default=5)
     args=parser.parse_args()
-    server=HTTPServer(("127.0.0.1",args.port),make_handler(args.binary.resolve(strict=True),args.library.resolve(),args.model,args.model_registry,args.embedding_index,args.embedding_model,args.publish_key,args.trust_policy,args.trusted_only,args.workspace_db,args.peer_registry))
+    if not 1<=args.signed_library_idle_minutes<=60:parser.error("invalid private library timeout")
+    private=None
+    if args.signed_library_vault:
+        from workspace_vault import prompt
+        private=private_library.Session(args.binary,args.signed_library_vault,args.library,prompt(label="Signed library passphrase: "),args.signed_library_idle_minutes*60)
+    server=HTTPServer(("127.0.0.1",args.port),make_handler(args.binary.resolve(strict=True),args.library.resolve(),args.model,args.model_registry,args.embedding_index,args.embedding_model,args.publish_key,args.trust_policy,args.trusted_only,args.workspace_db,args.peer_registry,signed_library_session=private))
     print(f"NEXUS Hub: http://127.0.0.1:{server.server_port}")
-    server.serve_forever()
+    try:server.serve_forever()
+    finally:
+        server.server_close()
+        if private:private.close()
 
 if __name__=="__main__":
     main()

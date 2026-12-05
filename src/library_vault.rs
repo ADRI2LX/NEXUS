@@ -245,6 +245,32 @@ impl ReadSession{
     }
 }
 
+#[derive(Deserialize)]
+#[serde(tag="action",rename_all="snake_case",deny_unknown_fields)]
+enum PrivateQuery{Status,Browse{offset:usize,limit:usize},Read{id:String},Search{query:String,limit:usize}}
+/// Private local subprocess protocol: length-prefixed passphrase, then bounded JSON.
+/// Paths are launcher-configured; document IDs and search queries stay off argv.
+pub fn query_pipe(path:&Path)->io::Result<()>{
+    let mut input=io::stdin().lock();
+    let mut header=[0u8;4];input.read_exact(&mut header)?;
+    let length=u32::from_be_bytes(header) as usize;
+    if !(12..=1024).contains(&length){return Err(invalid("invalid passphrase length"));}
+    let mut pass=Zeroizing::new(vec![0u8;length]);input.read_exact(&mut pass)?;
+    let mut request=Zeroizing::new(Vec::new());
+    input.take(32769).read_to_end(&mut request)?;
+    if request.len()>32768{return Err(invalid("private query too large"));}
+    let query:PrivateQuery=serde_json::from_slice(&request).map_err(|_|invalid("invalid private query"))?;
+    let session=ReadSession::open(path,&pass)?;
+    let response=match query{
+        PrivateQuery::Status=>serde_json::to_vec(session.report()),
+        PrivateQuery::Browse{offset,limit}=>serde_json::to_vec(&session.browse(offset,limit)?),
+        PrivateQuery::Read{id}=>serde_json::to_vec(&session.read(&id)?),
+        PrivateQuery::Search{query,limit}=>serde_json::to_vec(&session.search(&query,limit)?),
+    }.map_err(io::Error::other)?;
+    if response.len()>8*1024*1024{return Err(invalid("private response too large"));}
+    io::stdout().lock().write_all(&response)
+}
+
 /// Hidden terminal query and passphrase input; explicit JSON results on stdout.
 pub fn query_interactive(path:&Path,action:&str,args:&[String])->io::Result<serde_json::Value>{
     let password=Zeroizing::new(rpassword::prompt_password("Library vault passphrase: ")?);

@@ -233,6 +233,7 @@ fn main()->io::Result<()>{
             json(&report)?;
             if !report.matches{return Err(err("experiment mismatch"));}
         },
+        [_,cmd,input] if cmd=="library-vault-query-pipe"=>nexus::library_vault::query_pipe(Path::new(input))?,
         [_,cmd,input,args @ ..] if matches!(cmd.as_str(),"library-vault-browse"|"library-vault-read"|"library-vault-search")=>{
             let action=cmd.strip_prefix("library-vault-").ok_or_else(||err("invalid vault command"))?;
             json(&nexus::library_vault::query_interactive(Path::new(input),action,args)?)?;

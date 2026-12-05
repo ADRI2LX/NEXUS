@@ -82,7 +82,10 @@ def main():
     p.add_argument("--model-registry",type=pathlib.Path)
     p.add_argument("--trust-policy",type=pathlib.Path)
     p.add_argument("--trusted-only",action="store_true")
+    p.add_argument("--signed-library-vault",type=pathlib.Path)
+    p.add_argument("--signed-library-idle-minutes",type=int,default=5)
     a=p.parse_args()
+    if not 1<=a.signed_library_idle_minutes<=60:p.error("invalid signed library idle timeout")
     if a.port!=0 and not 1024<=a.port<=65535:p.error("invalid port")
     if not 1<=a.vault_idle_minutes<=60:p.error("vault idle timeout must be 1–60 minutes")
     binary=a.binary.resolve(strict=True)
@@ -117,14 +120,19 @@ def main():
             del password
         except (OSError,ValueError,sqlite3.Error,subprocess.SubprocessError,Warning) as error:
             p.exit(1,f"Workspace vault rejected: {error}\n")
+    private=None
     try:
+        if a.signed_library_vault:
+            import private_library
+            private=private_library.Session(binary,a.signed_library_vault,a.library,workspace_vault.prompt(label="Signed library passphrase: "),a.signed_library_idle_minutes*60)
         a.library.mkdir(parents=True,exist_ok=True)
-        with HTTPServer(("127.0.0.1",a.port),hub.make_handler(binary,a.library.resolve(),model=a.model,model_registry=a.model_registry,embedding_index=a.embedding_index,embedding_model=a.embedding_model,publish_key=a.publish_key,trust_policy=a.trust_policy,trusted_only=a.trusted_only,workspace_db=a.workspace_db,peer_registry=a.peer_registry,workspace_store=vault)) as server:
+        with HTTPServer(("127.0.0.1",a.port),hub.make_handler(binary,a.library.resolve(),model=a.model,model_registry=a.model_registry,embedding_index=a.embedding_index,embedding_model=a.embedding_model,publish_key=a.publish_key,trust_policy=a.trust_policy,trusted_only=a.trusted_only,workspace_db=a.workspace_db,peer_registry=a.peer_registry,workspace_store=vault,signed_library_session=private)) as server:
             url=f"http://127.0.0.1:{server.server_port}/"
             print("NEXUS Desktop | "+url+" | Ctrl+C to stop",flush=True)
             if not a.no_browser:webbrowser.open(url)
             try:server.serve_forever()
             except KeyboardInterrupt:pass
     finally:
+        if private is not None:private.close()
         if vault is not None:vault.close()
 if __name__=="__main__":main()
