@@ -478,7 +478,9 @@ fn encode_selection(snapshot:&Snapshot<'_>)->io::Result<Zeroizing<Vec<u8>>>{
 #[derive(Debug,Serialize)]
 pub struct SelectionReport{
     pub source_ciphertext_blake3:String,
+    pub selection_approval_blake3:String,
     pub requested:Vec<String>,
+    pub included_revisions:Vec<String>,
     pub author_fingerprints:Vec<String>,
     pub library:Report,
     pub author_trust_verified:bool,
@@ -492,8 +494,20 @@ fn describe_selection(selected:&Snapshot<'_>,heads:&[String],ciphertext:&[u8])->
     let size=selected.objects.values().chain(selected.revisions.values()).try_fold(12usize,|n,data|
         n.checked_add(69+data.len()).ok_or_else(||invalid("selection size overflow")))?;
     let library=validate(selected,size)?;
-    Ok(SelectionReport{source_ciphertext_blake3:blake3::hash(ciphertext).to_hex().to_string(),
-        requested:heads.to_vec(),author_fingerprints:authors.into_iter().collect(),library,author_trust_verified:false})
+    let source_ciphertext_blake3=blake3::hash(ciphertext).to_hex().to_string();
+    let included_revisions:Vec<String>=selected.revisions.keys().map(|id|(*id).to_owned()).collect();
+    // Domain separation and fixed-width validated IDs bind both the exact
+    // source and the ordered request to the complete selected closure.
+    let mut approval=blake3::Hasher::new();
+    approval.update(b"NEXUS-SELECTION-APPROVAL-v1\0");
+    approval.update(source_ciphertext_blake3.as_bytes());
+    approval.update(&(heads.len() as u32).to_be_bytes());
+    for id in heads{approval.update(id.as_bytes());}
+    approval.update(&(included_revisions.len() as u32).to_be_bytes());
+    for id in &included_revisions{approval.update(id.as_bytes());}
+    Ok(SelectionReport{source_ciphertext_blake3,
+        selection_approval_blake3:approval.finalize().to_hex().to_string(),
+        requested:heads.to_vec(),included_revisions,author_fingerprints:authors.into_iter().collect(),library,author_trust_verified:false})
 }
 pub fn selection_plan(source:&Path,password:&[u8],heads:&[String])->io::Result<SelectionReport>{
     let ciphertext=read_envelope(source)?;
@@ -502,9 +516,20 @@ pub fn selection_plan(source:&Path,password:&[u8],heads:&[String])->io::Result<S
     validate(&snapshot,plain.len())?;
     describe_selection(&select(&snapshot,heads)?,heads,&ciphertext)
 }
-fn check_pin(ciphertext:&[u8],expected:&str)->io::Result<()>{
-    if !valid_id(expected)||blake3::hash(ciphertext).to_hex().as_str()!=expected{
-        return Err(invalid("source changed since review; generate a new selection plan"));
+fn check_selection_approval(report:&SelectionReport,expected:&str)->io::Result<()>{
+    if !valid_id(expected)||report.selection_approval_blake3!=expected{
+        return Err(invalid("source or selection changed since review; generate a new selection plan"));
+    }
+    Ok(())
+}
+/// Require every author in the selected closure to be explicitly trusted.
+/// A trusted key is a local policy decision, not a claim of factual accuracy.
+fn require_trusted(selected:&Snapshot<'_>,policy:&crate::trust::TrustStore)->io::Result<()>{
+    for &raw in selected.revisions.values(){
+        let signed:SignedRevision=serde_json::from_slice(raw).map_err(io::Error::other)?;
+        if policy.status(&signed.author)!=crate::trust::Status::Trusted{
+            return Err(invalid("selected revision has an unknown or blocked author"));
+        }
     }
     Ok(())
 }
@@ -513,11 +538,11 @@ fn check_pin(ciphertext:&[u8],expected:&str)->io::Result<()>{
 pub fn export_selection(source:&Path,password:&[u8],output:&Path,new_password:&[u8],pin:&str,heads:&[String])->io::Result<SelectionReport>{
     let target=new_path(output)?;
     let ciphertext=read_envelope(source)?;
-    check_pin(&ciphertext,pin)?;
     let plain=backup::open(&ciphertext,password)?;
     let snapshot=parse(&plain)?;validate(&snapshot,plain.len())?;
     let selected=select(&snapshot,heads)?;
     let report=describe_selection(&selected,heads,&ciphertext)?;
+    check_selection_approval(&report,pin)?;
     let payload=encode_selection(&selected)?;
     let sealed=backup::seal(&payload,new_password)?;
     if backup::open(&sealed,new_password)?.as_slice()!=payload.as_slice(){return Err(invalid("selection encryption verification failed"));}
@@ -529,6 +554,12 @@ pub fn export_selection(source:&Path,password:&[u8],output:&Path,new_password:&[
 /// Selective import, authenticated independently and pinned to the reviewed
 /// source ciphertext. The destination retains every prior record.
 pub fn merge_selection(destination:&Path,destination_password:&[u8],source:&Path,source_password:&[u8],pin:&str,heads:&[String])->io::Result<MergeReport>{
+    merge_selection_with_policy(destination,destination_password,source,source_password,pin,heads,None)
+}
+pub fn merge_selection_trusted(destination:&Path,destination_password:&[u8],source:&Path,source_password:&[u8],pin:&str,heads:&[String],policy:&crate::trust::TrustStore)->io::Result<MergeReport>{
+    merge_selection_with_policy(destination,destination_password,source,source_password,pin,heads,Some(policy))
+}
+fn merge_selection_with_policy(destination:&Path,destination_password:&[u8],source:&Path,source_password:&[u8],pin:&str,heads:&[String],policy:Option<&crate::trust::TrustStore>)->io::Result<MergeReport>{
     let destination=existing_path(destination)?;
     let source=existing_path(source)?;
     if destination==source{return Err(invalid("source and destination must be distinct"));}
@@ -538,10 +569,11 @@ pub fn merge_selection(destination:&Path,destination_password:&[u8],source:&Path
     let current=parse(&base)?;
     let previous=validate(&current,base.len())?;
     let ciphertext=read_envelope(&source)?;
-    check_pin(&ciphertext,pin)?;
     let plain=backup::open(&ciphertext,source_password)?;
     let snapshot=parse(&plain)?;validate(&snapshot,plain.len())?;
     let selected=select(&snapshot,heads)?;
+    check_selection_approval(&describe_selection(&selected,heads,&ciphertext)?,pin)?;
+    if let Some(policy)=policy{require_trusted(&selected,policy)?;}
     let (candidate,added_objects,added_revisions)=union_payload(&base,&current,&selected)?;
     let changed=added_objects!=0||added_revisions!=0;
     let library=if changed{commit_candidate(&destination,&original,&candidate,destination_password)?}else{previous};
@@ -562,6 +594,19 @@ pub fn merge_selection_interactive(destination:&Path,source:&Path,pin:&str,heads
     let first=Zeroizing::new(rpassword::prompt_password("Destination vault passphrase: ")?);
     let second=Zeroizing::new(rpassword::prompt_password("Source vault passphrase: ")?);
     merge_selection(destination,first.as_bytes(),source,second.as_bytes(),pin,heads)
+}
+
+/// Strict policy loading for a sensitive import: a missing policy is an
+/// error, and unbounded or nonregular input is rejected before deserialization.
+pub fn merge_selection_trusted_interactive(destination:&Path,source:&Path,policy_path:&Path,pin:&str,heads:&[String])->io::Result<MergeReport>{
+    if !fs::symlink_metadata(policy_path)?.is_file(){return Err(invalid("trust policy must be a regular file"));}
+    let mut bytes=Vec::new();
+    fs::File::open(policy_path)?.take(1024*1024+1).read_to_end(&mut bytes)?;
+    if bytes.len()>1024*1024{return Err(invalid("trust policy too large"));}
+    let policy:crate::trust::TrustStore=serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+    let first=Zeroizing::new(rpassword::prompt_password("Destination vault passphrase: ")?);
+    let second=Zeroizing::new(rpassword::prompt_password("Source vault passphrase: ")?);
+    merge_selection_trusted(destination,first.as_bytes(),source,second.as_bytes(),pin,heads,&policy)
 }
 
 /// Attachment chunks and manifest are created in memory in the existing
@@ -937,7 +982,16 @@ mod tests{
         assert!(selection_plan(&sv,PASS,&[]).is_err());
         assert!(selection_plan(&sv,PASS,&[leaf.clone(),leaf.clone()]).is_err());
         assert!(selection_plan(&sv,PASS,&[bad]).is_err());
-        let exported=export_selection(&sv,PASS,&share,new,&plan.source_ciphertext_blake3,&heads).unwrap();
+        assert_eq!(plan.included_revisions.len(),2);
+        assert!(plan.included_revisions.contains(&root));
+        assert!(plan.included_revisions.contains(&leaf));
+        assert!(!plan.included_revisions.contains(&hidden));
+        assert!(export_selection(&sv,PASS,&share,new,&plan.source_ciphertext_blake3,&heads).is_err());
+        assert!(export_selection(&sv,PASS,&share,new,&plan.selection_approval_blake3,&[hidden.clone()]).is_err());
+        assert!(!share.exists());
+        assert!(merge_selection(&dv,PASS,&sv,PASS,&plan.selection_approval_blake3,&[hidden.clone()]).is_err());
+        assert_eq!(fs::read(&dv).unwrap(),dest_before);
+        let exported=export_selection(&sv,PASS,&share,new,&plan.selection_approval_blake3,&heads).unwrap();
         assert_eq!(exported.library,plan.library);
         let session=ReadSession::open(&share,new).unwrap();
         assert!(session.read(&root).is_ok());assert!(session.read(&leaf).is_ok());
@@ -946,14 +1000,25 @@ mod tests{
         let out=t.path().join("extracted");
         extract_attachment(&share,new,&leaf,&out).unwrap();
         assert_eq!(fs::read(&out).unwrap(),b"shared evidence");
-        let merged=merge_selection(&dv,PASS,&sv,PASS,&plan.source_ciphertext_blake3,&heads).unwrap();
+        let mut policy=crate::trust::TrustStore::default();
+        assert!(merge_selection_trusted(&dv,PASS,&sv,PASS,&plan.selection_approval_blake3,&heads,&policy).is_err());
+        let a=crate::identity::fingerprint(&key.verifying_key().to_bytes());
+        let b=crate::identity::fingerprint(&other.verifying_key().to_bytes());
+        policy.set(&b,crate::trust::Status::Trusted).unwrap();
+        // Even a trusted leaf must not bypass a blocked or unknown ancestor.
+        assert!(merge_selection_trusted(&dv,PASS,&sv,PASS,&plan.selection_approval_blake3,&heads,&policy).is_err());
+        policy.set(&a,crate::trust::Status::Blocked).unwrap();
+        assert!(merge_selection_trusted(&dv,PASS,&sv,PASS,&plan.selection_approval_blake3,&heads,&policy).is_err());
+        assert_eq!(fs::read(&dv).unwrap(),dest_before);
+        policy.set(&a,crate::trust::Status::Trusted).unwrap();
+        let merged=merge_selection_trusted(&dv,PASS,&sv,PASS,&plan.selection_approval_blake3,&heads,&policy).unwrap();
         assert_eq!(merged.added_revisions,2);assert_eq!(merged.library.revisions,3);
         let after=fs::read(&dv).unwrap();
         let result=ReadSession::open(&dv,PASS).unwrap();
         assert!(result.read(&local).is_ok());assert!(result.read(&root).is_ok());assert!(result.read(&leaf).is_ok());
         assert!(result.read(&hidden).is_err());
         assert!(!parse(&result.payload).unwrap().objects.contains_key(orphan.as_str()));
-        assert!(!merge_selection(&dv,PASS,&sv,PASS,&plan.source_ciphertext_blake3,&heads).unwrap().changed);
+        assert!(!merge_selection(&dv,PASS,&sv,PASS,&plan.selection_approval_blake3,&heads).unwrap().changed);
         assert_eq!(fs::read(&dv).unwrap(),after);
         assert_eq!(fs::read(&sv).unwrap(),source_before);
     }
