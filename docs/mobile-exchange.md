@@ -10,3 +10,10 @@ Export all mobile signed documents if they fit 1 MiB, or export an individual do
 nexus import-text-bundle LIBRARY selection.json
 ```
 Desktop import requires a complete ancestor graph in the batch. Mobile exports do not automatically add absent ancestors. Limits: 128 documents and 1 MiB serialized batch, 512 KiB individual capsule. Only ordinary UTF-8 signed texts. No attachments, encryption or automatic network synchronization. A storage failure can leave a partial set of valid imported documents; re-import is idempotent. Do not share sensitive contents without permission.
+
+## Direct reception over a local network (v0.84)
+Use existing private CA provisioning with a dedicated client certificate and server certificate whose SAN matches the hostname. Export a selection with export-text-bundle. On the PC run:
+```sh
+nexus serve-text-bundle selection.json PRIVATE_IP:7878 ca.pem server.pem server.key CLIENT_PIN
+```
+Obtain the client pin using certificate-fingerprint client.pem and compare independently. A receiver profile is a private JSON file with exactly these fields: endpoint (private IPv4:port), hostname (TLS certificate name), ca_pem, client_cert_pem, client_key_pem (complete PEM strings including line breaks). Never commit or distribute the private key publicly. The profile is read into memory on explicit selection; the app does not save a new copy, but the original file must be secured. Use a dedicated client key, not a signing identity. On Android choose Receive direct signed batch; on iOS choose Recevoir un lot directement. Confirm the endpoint and enter the separately verified server certificate pin (certificate-fingerprint server.pem). The mobile client verifies TLS, pin and all signed capsules before importing without replacement. The server serves only the chosen batch, exits after one connection (even if rejected), and may need restarting if a connection fails. No background service, automatic peer enrollment, mobile sending or transfer resumption in this protocol. Private IPv4 LAN, 1 MiB max. Real device tests pending. No production update signing credentials are configured.

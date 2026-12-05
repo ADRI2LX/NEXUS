@@ -6,7 +6,7 @@ struct UpdateView: View {
     @State private var signer = ""
     @State private var manifest = ""
     @State private var message = ""
-    private var current: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.82.0" }
+    private var current: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.84.0" }
     var body: some View {
         Form {
             Section("Version installée") { Text(current); Link("Versions officielles (Internet)", destination: URL(string: "https://github.com/ADRI2LX/NEXUS/releases")!) }

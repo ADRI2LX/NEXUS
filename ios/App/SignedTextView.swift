@@ -15,7 +15,7 @@ struct SignedTextView: View {
     @State private var backup = BackupDocument()
     @State private var exportWarning = false
     @State private var exportId = ""
-    private static func request(_ action: String, id: String = "", capsule: String = "") throws -> Data {
+    static func request(_ action: String, id: String = "", capsule: String = "") throws -> Data {
         let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true).appendingPathComponent("Nexus", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let data = try JSONSerialization.data(withJSONObject: ["root":root.path,"action":action,"id":id,"capsule":capsule])
@@ -40,6 +40,7 @@ struct SignedTextView: View {
     var body: some View {
         Form {
             Section {
+                NavigationLink("Recevoir un lot directement") { DirectReceiveView() }.disabled(busy)
                 Button("Importer un texte ou un lot signé") { importing = true }.disabled(busy)
                 Button("Exporter la bibliothèque (1 Mio max.)") { exportId = ""; exportWarning = true }.disabled(busy || entries.isEmpty)
                 Text("Bibliothèque locale immuable. Chaque lecture vérifie la signature et le contenu, pas la vérité ni les ancêtres absents.").font(.footnote)

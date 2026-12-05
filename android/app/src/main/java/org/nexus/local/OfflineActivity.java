@@ -31,7 +31,7 @@ public final class OfflineActivity extends Activity {
     private LinearLayout root,results;
     private EditText query;
     private String pendingExport;
-    private static final int EXPORT=41, IMPORT=42, BACKUP=43, RESTORE=44, CAPSULE=45, BUNDLE_IMPORT=46, BUNDLE_EXPORT=47;
+    private static final int EXPORT=41, IMPORT=42, BACKUP=43, RESTORE=44, CAPSULE=45, BUNDLE_IMPORT=46, BUNDLE_EXPORT=47, TRANSFER_PROFILE=48;
     private byte[] pendingSignedBundle;
     private int pad;
     private LinearLayout frame;
@@ -172,6 +172,36 @@ public final class OfflineActivity extends Activity {
         while((n=in.read(buffer))!=-1){if(out.size()+n>max)throw new java.io.IOException("Capsule too large");out.write(buffer,0,n);}
         return out.toByteArray();
     }
+    private void receiveSignedBatch(byte[] profileBytes) throws Exception {
+        String profile=StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(profileBytes)).toString();
+        org.json.JSONObject info=new org.json.JSONObject(profile);
+        LinearLayout panel=column();
+        label(panel,tr("Receive one signed batch from an approved local peer.","Recevoir un lot signé d’un appareil local approuvé."),16,INK,true);
+        label(panel,info.getString("endpoint")+" · "+info.getString("hostname"),14,INK,false);
+        label(panel,tr("The profile contains a private client key. Keep it private. Compare the server certificate fingerprint independently before connecting.","Le profil contient une clé privée client. Protégez-le. Comparez l’empreinte du certificat serveur par un canal indépendant avant la connexion."),14,MUTED,false);
+        EditText pin=field(panel,tr("Server certificate fingerprint","Empreinte du certificat serveur"),"",64);pin.setSingleLine(true);
+        TextView status=label(panel,"",14,INK,false);
+        ScrollView scroll=new ScrollView(this);scroll.addView(panel);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(tr("Direct signed transfer","Transfert signé direct")).setView(scroll).setPositiveButton(tr("Receive","Recevoir"),null).setNegativeButton(tr("Close","Fermer"),null).create();
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            String expected=pin.getText().toString().trim();
+            if(!expected.matches("[0-9a-f]{64}")){status.setText(tr("Invalid fingerprint","Empreinte invalide"));return;}
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);
+            dialog.setCancelable(false);
+            status.setText(tr("Connecting and verifying…","Connexion et vérification…"));
+            new Thread(()->{
+                String result;
+                try{
+                    org.json.JSONObject report=new org.json.JSONObject(NativeCompute.library(getFilesDir(),"receive-bundle",expected,profile));
+                    result=report.getInt("documents")+tr(" verified documents received. Missing parents in batch: "," documents vérifiés reçus. Parents absents du lot : ")+report.getJSONArray("missing_parents").length();
+                }catch(Exception e){result=tr("Transfer rejected or storage unavailable","Transfert refusé ou stockage indisponible");}
+                final String display=result;
+                runOnUiThread(()->{if(!isDestroyed()&&dialog.isShowing()){status.setText(display);dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(true);dialog.setCancelable(true);}});
+            },"nexus-direct-receive").start();
+        });
+    }
     private void exportSignedBundle(String id){
         try{
             pendingSignedBundle=NativeCompute.library(getFilesDir(),"export-bundle",id,"").getBytes(StandardCharsets.UTF_8);
@@ -227,7 +257,7 @@ public final class OfflineActivity extends Activity {
     private void updateDialog(){
         LinearLayout panel=column();
         String version;
-        try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){version="0.82.0";}
+        try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){version="0.84.0";}
         final String current=version;
         label(panel,tr("Installed version: ","Version installée : ")+current,16,INK,true);
         label(panel,tr("Verify a signed release manifest with a fingerprint obtained independently. This does not verify or install the APK.","Vérifiez un manifeste signé avec une empreinte obtenue indépendamment. Cela ne vérifie ni n’installe l’APK."),14,MUTED,false);
@@ -327,6 +357,7 @@ public final class OfflineActivity extends Activity {
         button(root,tr("Discover local peer","Découvrir un appareil local"),this::peerDialog);
         button(root,tr("Import signed text","Importer un texte signé"),()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),CAPSULE));
         button(root,tr("Signed knowledge library","Bibliothèque des connaissances signées"),this::openCapsule);
+        button(root,tr("Receive direct signed batch","Recevoir un lot signé directement"),()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),TRANSFER_PROFILE));
         button(root,tr("Import signed batch","Importer un lot signé"),()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),BUNDLE_IMPORT));
         button(root,tr("Export signed library (up to 1 MiB)","Exporter la bibliothèque signée (1 Mio max.)"),()->new AlertDialog.Builder(this).setMessage(tr("Unencrypted signed documents. Choose a trusted destination.","Documents signés non chiffrés. Choisissez un emplacement de confiance.")).setNegativeButton(tr("Cancel","Annuler"),null).setPositiveButton(tr("Export","Exporter"),(d,w)->exportSignedBundle("")).show());
         button(root,tr("Application updates","Mises à jour"),this::updateDialog);
@@ -415,6 +446,12 @@ public final class OfflineActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==TRANSFER_PROFILE){
+            if(result==RESULT_OK&&data!=null&&data.getData()!=null){
+                try(java.io.InputStream in=getContentResolver().openInputStream(data.getData())){receiveSignedBatch(boundedBytes(in,65536));}
+                catch(Exception e){Toast.makeText(this,tr("Invalid transfer profile","Profil de transfert invalide"),Toast.LENGTH_LONG).show();}
+            }return;
+        }
         if(request==BUNDLE_EXPORT){
             try{
                 if(result==RESULT_OK&&data!=null&&data.getData()!=null&&pendingSignedBundle!=null){
