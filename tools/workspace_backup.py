@@ -14,7 +14,7 @@ import stat
 import subprocess
 import tempfile
 import time
-from ide_store import schema_state, private_file
+from ide_store import schema_state, private_file, MAX_PROJECTS, MAX_DOCUMENTS, MAX_HISTORY, MAX_TEXT
 
 MAX_BYTES = 64 * 1024 * 1024
 MAX_ENVELOPE = MAX_BYTES + 64
@@ -73,9 +73,35 @@ def validate_snapshot(path, library):
                            OR d.body IS NOT h.body OR d.archived IS NOT h.archived
                         LIMIT 1""").fetchone() is not None:
             raise ValueError("current workspace revision is inconsistent")
-        return {"projects": db.execute("SELECT count(*) FROM projects").fetchone()[0],
-                "documents": db.execute("SELECT count(*) FROM documents").fetchone()[0],
-                "revisions": db.execute("SELECT count(*) FROM document_history").fetchone()[0]}
+        counts = {"projects": db.execute("SELECT count(*) FROM projects").fetchone()[0],
+                  "documents": db.execute("SELECT count(*) FROM documents").fetchone()[0],
+                  "revisions": db.execute("SELECT count(*) FROM document_history").fetchone()[0]}
+        if counts["projects"] > MAX_PROJECTS or counts["documents"] > MAX_DOCUMENTS or counts["revisions"] > MAX_DOCUMENTS * MAX_HISTORY:
+            raise ValueError("workspace record limits exceeded")
+        if db.execute("""SELECT 1 FROM projects WHERE typeof(id)!='text' OR length(id)!=32
+                         OR id GLOB '*[^0-9a-f]*' OR typeof(name)!='text'
+                         OR length(CAST(name AS BLOB)) NOT BETWEEN 1 AND 200
+                         OR instr(name,char(0))!=0 OR typeof(archived)!='integer'
+                         OR archived NOT IN (0,1) LIMIT 1""").fetchone():
+            raise ValueError("invalid workspace project")
+        for table in ("documents", "document_history"):
+            id_column = "id" if table == "documents" else "document"
+            if db.execute(f"""SELECT 1 FROM {table} WHERE typeof({id_column})!='text'
+                         OR length({id_column})!=32 OR {id_column} GLOB '*[^0-9a-f]*'
+                         OR typeof(title)!='text' OR length(CAST(title AS BLOB)) NOT BETWEEN 1 AND 200
+                         OR typeof(body)!='text' OR length(CAST(body AS BLOB))>?
+                         OR instr(title,char(0))!=0 OR instr(body,char(0))!=0
+                         OR typeof(version)!='integer' OR version<1
+                         OR typeof(archived)!='integer' OR archived NOT IN (0,1)
+                         OR typeof(updated)!='text' LIMIT 1""", (MAX_TEXT,)).fetchone():
+                raise ValueError("invalid workspace document or revision")
+        if db.execute("""SELECT 1 FROM document_history h JOIN documents d ON d.id=h.document
+                         WHERE h.version>d.version LIMIT 1""").fetchone():
+            raise ValueError("history contains a future revision")
+        if db.execute("""SELECT 1 FROM document_history GROUP BY document
+                         HAVING count(*)>? LIMIT 1""", (MAX_HISTORY,)).fetchone():
+            raise ValueError("history retention limit exceeded")
+        return counts
 
 
 def snapshot(source, target, library):

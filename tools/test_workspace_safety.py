@@ -100,3 +100,43 @@ os._exit(23)
             db.execute("PRAGMA application_id=123")
         with self.assertRaises(ValueError):
             workspace_backup.validate_snapshot(target, self.library)
+
+
+    def test_reject_lookalike_schema_and_hidden_name(self):
+        with closing(sqlite3.connect(self.path)) as db:
+            db.execute("CREATE TABLE sqliteXunexpected(value TEXT)")
+            db.commit()
+        with self.assertRaises(ValueError):
+            self.store.read(self.key)
+        with closing(sqlite3.connect(self.path)) as db:
+            db.execute("DROP TABLE sqliteXunexpected")
+            db.execute("ALTER TABLE projects ADD COLUMN unrelated TEXT")
+            db.commit()
+        with self.assertRaises(ValueError):
+            Store(self.path, self.library)
+
+    def test_changed_scope_rejected_on_existing_store(self):
+        with closing(sqlite3.connect(self.path)) as db:
+            db.execute("UPDATE metadata SET value='different' WHERE key='library'")
+            db.commit()
+        with self.assertRaises(ValueError):
+            self.store.read(self.key)
+
+    def test_backup_rejects_future_history(self):
+        target = self.root / "snapshot.db"
+        workspace_backup.snapshot(self.path, target, self.library)
+        with closing(sqlite3.connect(target)) as db:
+            db.execute("""INSERT INTO document_history
+                       SELECT document,version+10,title,body,updated,archived FROM document_history""")
+            db.commit()
+        with self.assertRaises(ValueError):
+            workspace_backup.validate_snapshot(target, self.library)
+
+    def test_backup_rejects_invalid_project_state(self):
+        target = self.root / "snapshot.db"
+        workspace_backup.snapshot(self.path, target, self.library)
+        with closing(sqlite3.connect(target)) as db:
+            db.execute("UPDATE projects SET archived=2")
+            db.commit()
+        with self.assertRaises(ValueError):
+            workspace_backup.validate_snapshot(target, self.library)

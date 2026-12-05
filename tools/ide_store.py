@@ -16,6 +16,13 @@ APPLICATION_ID=0x4E585357  # NXSW
 SCHEMA_VERSION=1
 BASE_OBJECTS={("table","metadata"),("table","projects"),("table","documents"),("index","document_project")}
 HISTORY_OBJECT=("table","document_history")
+EXPECTED_SQL={
+    ("table","metadata"):"CREATE TABLE metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL)",
+    ("table","projects"):"CREATE TABLE projects(id TEXT PRIMARY KEY,name TEXT NOT NULL,archived INTEGER NOT NULL DEFAULT 0)",
+    ("table","documents"):"CREATE TABLE documents(id TEXT PRIMARY KEY,project TEXT NOT NULL REFERENCES projects(id),title TEXT NOT NULL,body TEXT NOT NULL,version INTEGER NOT NULL DEFAULT 1,updated TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,archived INTEGER NOT NULL DEFAULT 0)",
+    ("index","document_project"):"CREATE INDEX document_project ON documents(project,archived,updated)",
+    ("table","document_history"):"CREATE TABLE document_history(document TEXT NOT NULL REFERENCES documents(id),version INTEGER NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,updated TEXT NOT NULL,archived INTEGER NOT NULL,PRIMARY KEY(document,version))",
+}
 
 def schema_state(db, *, allow_legacy_missing_history=False, allow_empty=False):
     """Reject unrelated/unknown schema before any migration or writes."""
@@ -23,7 +30,10 @@ def schema_state(db, *, allow_legacy_missing_history=False, allow_empty=False):
     version=db.execute("PRAGMA user_version").fetchone()[0]
     if (application,version) not in ((0,0),(APPLICATION_ID,SCHEMA_VERSION)):
         raise ValueError("unrecognized workspace application or schema version")
-    objects={tuple(row) for row in db.execute("SELECT type,name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'")}
+    definitions={(row[0],row[1]):row[2] for row in db.execute("SELECT type,name,sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'")}
+    objects=set(definitions)
+    if any(key not in EXPECTED_SQL or EXPECTED_SQL[key]!=sql for key,sql in definitions.items()):
+        raise ValueError("unexpected workspace schema definition")
     if not objects and allow_empty and (application,version)==(0,0):
         return "empty"
     if objects==BASE_OBJECTS|{HISTORY_OBJECT}:
@@ -59,6 +69,7 @@ class Store:
         if path.resolve().is_relative_to(library) or path.is_symlink():raise ValueError("workspace must be outside signed library")
         self.path=path
         self.scope=str(library)
+        self._initializing=True
         path.parent.mkdir(parents=True,exist_ok=True)
         try:
             fd=os.open(path,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600);os.close(fd)
@@ -81,6 +92,7 @@ class Store:
                 db.execute("INSERT OR IGNORE INTO document_history SELECT id,version,title,body,updated,archived FROM documents")
             db.execute(f"PRAGMA application_id={APPLICATION_ID}")
             db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+        self._initializing=False
     @contextmanager
     def connection(self):
         private_file(self.path)
@@ -95,6 +107,12 @@ class Store:
             db.execute("PRAGMA foreign_keys=ON")
             db.execute("PRAGMA secure_delete=ON")
             db.execute("BEGIN IMMEDIATE")
+            if not self._initializing:
+                schema_state(db)
+                if db.execute("PRAGMA application_id").fetchone()[0]!=APPLICATION_ID or db.execute("PRAGMA user_version").fetchone()[0]!=SCHEMA_VERSION:
+                    raise ValueError("workspace format changed after opening")
+                scope=[tuple(row) for row in db.execute("SELECT value FROM metadata WHERE key='library'")]
+                if scope!=[(self.scope,)]:raise ValueError("workspace library changed after opening")
             yield db
             db.commit()
         except BaseException:
