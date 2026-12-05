@@ -70,6 +70,9 @@ struct LibraryScreen: View {
                 }
                 Section("Outils hors ligne") { NavigationLink("Laboratoire arithmétique") { ComputeView() }; NavigationLink("Appareils NEXUS") { PeerView() }; NavigationLink("Connaissance signée") { SignedTextView() }; NavigationLink("Mises à jour") { UpdateView() } }
                 Section("Bibliothèque") {
+                    NavigationLink("Centre de sécurité") {
+                        SecurityCenterView(legacy: try? legacyPath(), encryptedPreferred: encryptedPreferred, localAuth: localAuth)
+                    }
                     Toggle("Tri alphabétique", isOn: $alphabetical)
                     Button(localAuth ? "Désactiver le verrouillage local" : "Activer Face ID / Touch ID / code") { confirmLocalAuth = true }
                     if localAuth {

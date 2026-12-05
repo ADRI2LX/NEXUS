@@ -161,6 +161,46 @@ public final class OfflineActivity extends PrivateActivity {
                 i.putExtra(Intent.EXTRA_TITLE,"nexus-drafts.json");startActivityForResult(i,BACKUP);
             }).show();
     }
+    private String securityFileLabel(String state){
+        switch(state){
+            case "present_unverified":return tr("Present · not verified","Présent · non vérifié");
+            case "missing":return tr("Missing","Absent");
+            case "empty":return tr("Empty file","Fichier vide");
+            case "not_regular":return tr("Unexpected file type","Type de fichier inattendu");
+            default:return tr("Metadata unavailable","Métadonnées indisponibles");
+        }
+    }
+    private void securityCenter(){
+        if(locallyLocked())return;
+        android.app.KeyguardManager manager=(android.app.KeyguardManager)getSystemService(KEYGUARD_SERVICE);
+        java.util.Map<String,String> status=MobileSecurityStatus.report(store.isEncrypted(),localAuthEnabled(),
+            manager!=null&&manager.isDeviceSecure(),
+            new java.io.File(getNoBackupFilesDir(),"drafts-active.nxd"),
+            getDatabasePath("drafts.db"),
+            new java.io.File(getNoBackupFilesDir(),"draft-recovery.nxd"));
+        LinearLayout panel=column();
+        label(panel,tr("Privacy and control","Confidentialité et contrôle"),22,INK,true);
+        label(panel,tr("Local configuration and file metadata only. Not an audit or certification.","Configuration et métadonnées locales uniquement. Ni audit ni certification."),14,MUTED,false);
+        label(panel,tr("Active drafts","Brouillons actifs"),18,INK,true);
+        label(panel,store.isEncrypted()?tr("Encrypted mode selected","Mode chiffré sélectionné"):tr("Standard storage","Stockage standard"),15,INK,false);
+        label(panel,tr("Encrypted file: ","Fichier chiffré : ")+securityFileLabel(status.get("active_file")),14,MUTED,false);
+        label(panel,tr("Legacy SQLite: ","SQLite d’origine : ")+securityFileLabel(status.get("legacy_file")),14,MUTED,false);
+        label(panel,tr("An original SQLite file may retain readable private drafts.","Une base SQLite d’origine peut encore contenir des brouillons lisibles."),14,MUTED,false);
+        label(panel,tr("Local interface lock","Verrouillage local"),18,INK,true);
+        label(panel,localAuthEnabled()?tr("Enabled","Activé"):tr("Disabled","Désactivé"),15,INK,false);
+        label(panel,manager!=null&&manager.isDeviceSecure()?tr("System credential configured","Code système configuré"):tr("System credential unavailable or not configured","Code système absent ou indisponible"),14,MUTED,false);
+        label(panel,tr("Keys and recovery","Clés et récupération"),18,INK,true);
+        label(panel,tr("Key validity and hardware protection not tested.","Validité des clés et protection matérielle non vérifiées."),14,MUTED,false);
+        label(panel,tr("Device recovery file: ","Copie locale : ")+securityFileLabel(status.get("recovery_file")),14,MUTED,false);
+        label(panel,tr("Keep an independent backup. Presence does not prove recoverability.","Gardez une sauvegarde indépendante. La présence ne prouve pas la récupération."),14,MUTED,false);
+        label(panel,tr("Signed knowledge and updates","Connaissances signées et mises à jour"),18,INK,true);
+        label(panel,tr("Active signed library is not encrypted by NEXUS. Signature and update verification are separate operations.","La bibliothèque signée active n’est pas chiffrée par NEXUS. Les signatures et mises à jour sont vérifiées séparément."),14,MUTED,false);
+        ScrollView scroll=new ScrollView(this);scroll.addView(panel);
+        PrivateDialogBuilder builder=new PrivateDialogBuilder(this);
+        builder.setTitle(tr("Security center","Centre de sécurité")).setView(scroll).setPositiveButton(tr("Close","Fermer"),null);
+        if(localAuthEnabled())builder.setNeutralButton(tr("Lock now","Verrouiller"),(dialog,which)->lockLocalNow());
+        builder.show();
+    }
     private void migrateActiveDrafts(){
         new PrivateDialogBuilder(this).setTitle(tr("Encrypt active drafts?","Chiffrer les brouillons actifs ?"))
             .setMessage(tr("Saved drafts will move to encrypted storage (4 MiB limit). The original SQLite copy remains unencrypted. Keep an independent portable backup. Losing the device key may prevent access.","Les brouillons enregistrés seront migrés vers un stockage chiffré (4 Mio maximum). La copie SQLite originale reste non chiffrée. Gardez une sauvegarde portable indépendante. La perte de la clé peut empêcher l’accès."))
@@ -632,6 +672,7 @@ public final class OfflineActivity extends PrivateActivity {
         button(root,tr("Export signed library (up to 1 MiB)","Exporter la bibliothèque signée (1 Mio max.)"),()->new PrivateDialogBuilder(this).setMessage(tr("Unencrypted signed documents. Choose a trusted destination.","Documents signés non chiffrés. Choisissez un emplacement de confiance.")).setNegativeButton(tr("Cancel","Annuler"),null).setPositiveButton(tr("Export","Exporter"),(d,w)->exportSignedBundle("")).show());
         button(root,tr("Application updates","Mises à jour"),this::updateDialog);
         label(root,tr("Library care","Gestion de la bibliothèque"),18,INK,true);
+        button(root,tr("Security center","Centre de sécurité"),this::securityCenter);
         button(root,localAuthEnabled()?tr("Disable local authentication","Désactiver le verrouillage local"):tr("Enable device authentication","Activer l’authentification système"),()->{
             boolean enable=!localAuthEnabled();
             new PrivateDialogBuilder(this).setTitle(tr("Local interface protection","Protection de l’interface"))
