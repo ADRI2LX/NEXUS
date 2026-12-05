@@ -1,3 +1,4 @@
+pub mod update;
 //! Signed, immutable knowledge revisions.
 use ed25519_dalek::{SigningKey, VerifyingKey, Signature, Signer};
 use serde::{Serialize, Deserialize};

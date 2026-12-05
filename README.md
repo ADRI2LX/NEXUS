@@ -315,3 +315,6 @@ Android discovery build correction: the NDK clang and llvm-ar are now explicitly
 
 ## v0.76: portable signed text
 The original signed revision format is shared by desktop and embedded Rust. `export-signed-text LIB ID FILE` creates a bounded portable JSON capsule with original signed revision and exact text; `inspect-signed-text FILE` verifies the signature, revision ID and content hash. It never claims to verify absent ancestry or factual truth. Ordinary UTF-8 text only, 128 KiB text / 512 KiB capsule, no attachment manifests or experiment/system documents. Exports are no-clobber and outside the library. Mobile ABI exposes the same verifier; full mobile history sync is still pending.
+
+## v0.77: signed application update foundation
+A dedicated release signature domain binds platform, version, artifact name, size and BLAKE3 hash. CLI signs manifests, checks trusted signer and numeric version, and verifies package bytes before manual installation. Mobile ABI checks the same signed metadata offline. No official signing key, automatic download or installation, or signed production release is configured. See docs/updates.md.

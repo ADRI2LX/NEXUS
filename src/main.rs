@@ -36,9 +36,36 @@ fn json<T:serde::Serialize>(data:&T)->io::Result<()>{
     Ok(())
 }
 fn addr(value:&str)->io::Result<SocketAddr>{value.parse().map_err(|_|err("expected IP:port"))}
+fn release_digest(path:&Path)->io::Result<(u64,String)>{
+    if !fs::symlink_metadata(path)?.is_file(){return Err(err("package must be a regular file"));}
+    let mut f=fs::File::open(path)?;let mut h=blake3::Hasher::new();let mut n=0u64;let mut buf=[0;65536];
+    loop{let got=f.read(&mut buf)?;if got==0{break;}n+=got as u64;if n>2*1024*1024*1024{return Err(err("package too large"));}h.update(&buf[..got]);}
+    Ok((n,h.finalize().to_hex().to_string()))
+}
+fn release_manifest(path:&str)->io::Result<Vec<u8>>{
+    let mut data=Vec::new();fs::File::open(path)?.take(nexus::knowledge::update::MAX_MANIFEST as u64+1).read_to_end(&mut data)?;Ok(data)
+}
 fn main()->io::Result<()>{
     let args:Vec<String>=env::args().collect();
     match args.as_slice(){
+        [_,cmd,key,version,platform,artifact,out] if cmd=="sign-update"=>{
+            use std::io::Write;
+            let path=Path::new(artifact);let (bytes,blake3)=release_digest(path)?;
+            let release=nexus::knowledge::update::Release{version:version.clone(),platform:platform.clone(),artifact:path.file_name().and_then(|s|s.to_str()).ok_or_else(||err("invalid filename"))?.into(),bytes,blake3};
+            let manifest=nexus::knowledge::update::Manifest::sign(release,&nexus::keyvault::load_interactive(Path::new(key))?).ok_or_else(||err("invalid release"))?;
+            let path=Path::new(out);let parent=path.parent().filter(|p|!p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+            let mut tmp=tempfile::NamedTempFile::new_in(parent)?;tmp.write_all(&serde_json::to_vec_pretty(&manifest).map_err(io::Error::other)?)?;tmp.as_file().sync_all()?;tmp.persist_noclobber(path).map_err(|e|e.error)?;
+        },
+        [_,cmd,file,pin,current,platform] if cmd=="check-update"=>{
+            json(&nexus::knowledge::update::check(&release_manifest(file)?,pin,current,platform).ok_or_else(||err("invalid or untrusted update manifest"))?)?;
+        },
+        [_,cmd,file,pin,current,platform,artifact] if cmd=="verify-update-package"=>{
+            let mut check=nexus::knowledge::update::check(&release_manifest(file)?,pin,current,platform).ok_or_else(||err("invalid or untrusted update manifest"))?;
+            if check.status!="update_available"{return Err(err("not a newer update"));}
+            let path=Path::new(artifact);let (bytes,hash)=release_digest(path)?;
+            if path.file_name().and_then(|s|s.to_str())!=Some(check.artifact.as_str())||bytes!=check.bytes||hash!=check.blake3{return Err(err("update package mismatch"));}
+            check.package_verified=true;json(&check)?;
+        },
         [_,cmd,root,id,out] if cmd=="export-signed-text"=>{
             use std::io::Write;
             let h=history(root)?;
@@ -242,7 +269,7 @@ fn main()->io::Result<()>{
             network::serve(TcpListener::bind(addr(ip)?)?,Path::new(root))?;
         },
         [_,cmd,root,ip] if cmd=="pull"=>println!("Copied {} objects",network::pull(addr(ip)?,Path::new(root))?),
-        _=>return Err(err("Usage: nexus export-signed-text LIB ID FILE | inspect-signed-text FILE | certificate-fingerprint TLS_CERT | serve-known-peers DB LIB IP:PORT CA CERT KEY REVISION... | peer-approve DB ID CERT_FINGERPRINT LABEL HOSTNAME | peer-list DB | peer-revoke DB ID | pull-known-peer DB ID CACHE LIB IPv4:PORT CA CERT KEY ATTEMPTS | pull-paired-tls CACHE LIB IP:PORT SERVER_NAME CA CERT KEY ATTEMPTS CERT_FINGERPRINT | announce-peer IP:UDP_PORT TLS_PORT IDENTITY_KEY TLS_CERT | discover-peers IPv4:UDP_PORT SECONDS | retry-selection-tls CACHE LIB IP:PORT SERVER_NAME CA CERT KEY ATTEMPTS | resume-selection-tls CACHE LIB IP:PORT SERVER_NAME CA CERT KEY | quote-evidence LIB REVISION QUOTE | serve-selection-tls LIB IP:PORT CA CERT KEY REVISION... | pull-selection-tls LIB IP:PORT SERVER_NAME CA CERT KEY | preview-mobile FILE | import-mobile LIB KEY FILE | export-mobile LIB FILE REVISION... | publish-experiment LIB KEY TITLE EXPR EXPECTED [PARENT ...] | reproduce LIB REVISION | plan-exchange SOURCE DEST REVISION... | exchange SOURCE DEST REVISION... | encrypt-backup INPUT OUTPUT | decrypt-backup INPUT OUTPUT | search-vector LIB QUERY | trace LIB REVISION | version | browse LIB OFFSET LIMIT | read-document LIB REVISION | publish-attachment LIB KEY TITLE FILE [PARENT ...] | extract-attachment LIB REVISION FILE | index LIB DB | search-index DB QUERY | verify-quote LIB REVISION QUOTE POLICY | meta-publish LIB KEY TITLE PATCH [PARENT ...] | meta-view LIB HEAD ... | audit LIB | add-large STORE FILE | extract-large STORE ID FILE | pull-library-tls STAGING DEST OBJECTS_ADDR REVISIONS_ADDR SERVER_NAME CA CERT KEY | add STORE FILE | list STORE | sync SOURCE DEST | keygen-protected KEY | keygen KEY | publish LIB KEY TITLE FILE [--parent ID] [--source URL] | inspect LIB ID | heads LIB | search LIB QUERY | sync-history SOURCE DEST | trust POLICY AUTHOR STATUS | assess LIB ID POLICY | verify-wasm FILE EXPECTED | verify-arithmetic EXPR EXPECTED | pull-library STAGING DEST OBJECTS_ADDR REVISIONS_ADDR | serve-tls STORE IP:PORT CA CERT KEY | pull-tls STORE IP:PORT SERVER_NAME CA CERT KEY | serve-public STORE IP:PORT | pull STORE IP:PORT")),
+        _=>return Err(err("Usage: nexus sign-update KEY VERSION PLATFORM ARTIFACT OUT | check-update MANIFEST SIGNER CURRENT PLATFORM | verify-update-package MANIFEST SIGNER CURRENT PLATFORM ARTIFACT | export-signed-text LIB ID FILE | inspect-signed-text FILE | certificate-fingerprint TLS_CERT | serve-known-peers DB LIB IP:PORT CA CERT KEY REVISION... | peer-approve DB ID CERT_FINGERPRINT LABEL HOSTNAME | peer-list DB | peer-revoke DB ID | pull-known-peer DB ID CACHE LIB IPv4:PORT CA CERT KEY ATTEMPTS | pull-paired-tls CACHE LIB IP:PORT SERVER_NAME CA CERT KEY ATTEMPTS CERT_FINGERPRINT | announce-peer IP:UDP_PORT TLS_PORT IDENTITY_KEY TLS_CERT | discover-peers IPv4:UDP_PORT SECONDS | retry-selection-tls CACHE LIB IP:PORT SERVER_NAME CA CERT KEY ATTEMPTS | resume-selection-tls CACHE LIB IP:PORT SERVER_NAME CA CERT KEY | quote-evidence LIB REVISION QUOTE | serve-selection-tls LIB IP:PORT CA CERT KEY REVISION... | pull-selection-tls LIB IP:PORT SERVER_NAME CA CERT KEY | preview-mobile FILE | import-mobile LIB KEY FILE | export-mobile LIB FILE REVISION... | publish-experiment LIB KEY TITLE EXPR EXPECTED [PARENT ...] | reproduce LIB REVISION | plan-exchange SOURCE DEST REVISION... | exchange SOURCE DEST REVISION... | encrypt-backup INPUT OUTPUT | decrypt-backup INPUT OUTPUT | search-vector LIB QUERY | trace LIB REVISION | version | browse LIB OFFSET LIMIT | read-document LIB REVISION | publish-attachment LIB KEY TITLE FILE [PARENT ...] | extract-attachment LIB REVISION FILE | index LIB DB | search-index DB QUERY | verify-quote LIB REVISION QUOTE POLICY | meta-publish LIB KEY TITLE PATCH [PARENT ...] | meta-view LIB HEAD ... | audit LIB | add-large STORE FILE | extract-large STORE ID FILE | pull-library-tls STAGING DEST OBJECTS_ADDR REVISIONS_ADDR SERVER_NAME CA CERT KEY | add STORE FILE | list STORE | sync SOURCE DEST | keygen-protected KEY | keygen KEY | publish LIB KEY TITLE FILE [--parent ID] [--source URL] | inspect LIB ID | heads LIB | search LIB QUERY | sync-history SOURCE DEST | trust POLICY AUTHOR STATUS | assess LIB ID POLICY | verify-wasm FILE EXPECTED | verify-arithmetic EXPR EXPECTED | pull-library STAGING DEST OBJECTS_ADDR REVISIONS_ADDR | serve-tls STORE IP:PORT CA CERT KEY | pull-tls STORE IP:PORT SERVER_NAME CA CERT KEY | serve-public STORE IP:PORT | pull STORE IP:PORT")),
     }
     Ok(())
 }
