@@ -431,6 +431,139 @@ pub fn merge(destination:&Path,destination_password:&[u8],source:&Path,source_pa
     Ok(MergeReport{added_objects,added_revisions,changed,library})
 }
 
+/// Select only requested signed revisions, their transitive parents and
+/// the referenced objects/chunks. Unrelated revisions and orphan data stay private.
+fn select<'a>(source:&Snapshot<'a>,heads:&[String])->io::Result<Snapshot<'a>>{
+    if heads.is_empty()||heads.len()>128||heads.iter().any(|id|!valid_id(id))
+        ||heads.iter().collect::<BTreeSet<_>>().len()!=heads.len(){
+        return Err(invalid("select 1–128 distinct revision IDs"));
+    }
+    let mut result=Snapshot{objects:BTreeMap::new(),revisions:BTreeMap::new()};
+    let mut pending:VecDeque<String>=heads.iter().cloned().collect();
+    let mut manifests=BTreeSet::new();
+    while let Some(id)=pending.pop_front(){
+        if result.revisions.contains_key(id.as_str()){continue;}
+        let (&canonical,&raw)=source.revisions.get_key_value(id.as_str()).ok_or_else(||invalid("selected revision missing"))?;
+        let signed:SignedRevision=serde_json::from_slice(raw).map_err(io::Error::other)?;
+        result.revisions.insert(canonical,raw);
+        let (&object_id,&object)=source.objects.get_key_value(signed.revision.object.as_str()).ok_or_else(||invalid("selected object missing"))?;
+        result.objects.insert(object_id,object);
+        if crate::attachments::is_attachment(&signed.revision)&&manifests.insert(object_id){
+            let m:Manifest=serde_json::from_slice(object).map_err(io::Error::other)?;
+            for chunk in m.chunks{
+                let (&cid,&bytes)=source.objects.get_key_value(chunk.as_str()).ok_or_else(||invalid("selected chunk missing"))?;
+                result.objects.insert(cid,bytes);
+            }
+        }
+        pending.extend(signed.revision.parents);
+    }
+    Ok(result)
+}
+fn encode_selection(snapshot:&Snapshot<'_>)->io::Result<Zeroizing<Vec<u8>>>{
+    let count=snapshot.objects.len()+snapshot.revisions.len();
+    if count>MAX_ENTRIES{return Err(invalid("selection exceeds entry limit"));}
+    let mut size=12usize;
+    for data in snapshot.objects.values().chain(snapshot.revisions.values()){
+        size=size.checked_add(69+data.len()).ok_or_else(||invalid("selection size overflow"))?;
+        if size>backup::MAX_BYTES{return Err(invalid("selection exceeds size limit"));}
+    }
+    let mut out=Zeroizing::new(Vec::with_capacity(size));
+    out.extend_from_slice(MAGIC);out.extend((count as u32).to_be_bytes());
+    for (kind,entries) in [&snapshot.objects,&snapshot.revisions].into_iter().enumerate(){
+        for (&id,&data) in entries{append_record(&mut out,kind as u8,id,data)?;}
+    }
+    validate(&parse(&out)?,out.len())?;
+    Ok(out)
+}
+#[derive(Debug,Serialize)]
+pub struct SelectionReport{
+    pub source_ciphertext_blake3:String,
+    pub requested:Vec<String>,
+    pub author_fingerprints:Vec<String>,
+    pub library:Report,
+    pub author_trust_verified:bool,
+}
+fn describe_selection(selected:&Snapshot<'_>,heads:&[String],ciphertext:&[u8])->io::Result<SelectionReport>{
+    let mut authors=BTreeSet::new();
+    for &raw in selected.revisions.values(){
+        let signed:SignedRevision=serde_json::from_slice(raw).map_err(io::Error::other)?;
+        authors.insert(crate::identity::fingerprint(&signed.author));
+    }
+    let size=selected.objects.values().chain(selected.revisions.values()).try_fold(12usize,|n,data|
+        n.checked_add(69+data.len()).ok_or_else(||invalid("selection size overflow")))?;
+    let library=validate(selected,size)?;
+    Ok(SelectionReport{source_ciphertext_blake3:blake3::hash(ciphertext).to_hex().to_string(),
+        requested:heads.to_vec(),author_fingerprints:authors.into_iter().collect(),library,author_trust_verified:false})
+}
+pub fn selection_plan(source:&Path,password:&[u8],heads:&[String])->io::Result<SelectionReport>{
+    let ciphertext=read_envelope(source)?;
+    let plain=backup::open(&ciphertext,password)?;
+    let snapshot=parse(&plain)?;
+    validate(&snapshot,plain.len())?;
+    describe_selection(&select(&snapshot,heads)?,heads,&ciphertext)
+}
+fn check_pin(ciphertext:&[u8],expected:&str)->io::Result<()>{
+    if !valid_id(expected)||blake3::hash(ciphertext).to_hex().as_str()!=expected{
+        return Err(invalid("source changed since review; generate a new selection plan"));
+    }
+    Ok(())
+}
+/// Publish a separately encrypted share to a new file after the exact source
+/// snapshot reviewed by the operator has been pinned.
+pub fn export_selection(source:&Path,password:&[u8],output:&Path,new_password:&[u8],pin:&str,heads:&[String])->io::Result<SelectionReport>{
+    let target=new_path(output)?;
+    let ciphertext=read_envelope(source)?;
+    check_pin(&ciphertext,pin)?;
+    let plain=backup::open(&ciphertext,password)?;
+    let snapshot=parse(&plain)?;validate(&snapshot,plain.len())?;
+    let selected=select(&snapshot,heads)?;
+    let report=describe_selection(&selected,heads,&ciphertext)?;
+    let payload=encode_selection(&selected)?;
+    let sealed=backup::seal(&payload,new_password)?;
+    if backup::open(&sealed,new_password)?.as_slice()!=payload.as_slice(){return Err(invalid("selection encryption verification failed"));}
+    let mut tmp=tempfile::NamedTempFile::new_in(parent(&target))?;
+    tmp.write_all(&sealed)?;tmp.as_file().sync_all()?;
+    tmp.persist_noclobber(&target).map_err(|e|e.error)?;
+    Ok(report)
+}
+/// Selective import, authenticated independently and pinned to the reviewed
+/// source ciphertext. The destination retains every prior record.
+pub fn merge_selection(destination:&Path,destination_password:&[u8],source:&Path,source_password:&[u8],pin:&str,heads:&[String])->io::Result<MergeReport>{
+    let destination=existing_path(destination)?;
+    let source=existing_path(source)?;
+    if destination==source{return Err(invalid("source and destination must be distinct"));}
+    let _lock=WriterLock::acquire(&destination)?;
+    let original=read_envelope(&destination)?;
+    let base=backup::open(&original,destination_password)?;
+    let current=parse(&base)?;
+    let previous=validate(&current,base.len())?;
+    let ciphertext=read_envelope(&source)?;
+    check_pin(&ciphertext,pin)?;
+    let plain=backup::open(&ciphertext,source_password)?;
+    let snapshot=parse(&plain)?;validate(&snapshot,plain.len())?;
+    let selected=select(&snapshot,heads)?;
+    let (candidate,added_objects,added_revisions)=union_payload(&base,&current,&selected)?;
+    let changed=added_objects!=0||added_revisions!=0;
+    let library=if changed{commit_candidate(&destination,&original,&candidate,destination_password)?}else{previous};
+    Ok(MergeReport{added_objects,added_revisions,changed,library})
+}
+pub fn selection_plan_interactive(source:&Path,heads:&[String])->io::Result<SelectionReport>{
+    let password=Zeroizing::new(rpassword::prompt_password("Source vault passphrase: ")?);
+    selection_plan(source,password.as_bytes(),heads)
+}
+pub fn export_selection_interactive(source:&Path,output:&Path,pin:&str,heads:&[String])->io::Result<SelectionReport>{
+    let password=Zeroizing::new(rpassword::prompt_password("Source vault passphrase: ")?);
+    let new=Zeroizing::new(rpassword::prompt_password("Share vault passphrase: ")?);
+    let confirm=Zeroizing::new(rpassword::prompt_password("Confirm share passphrase: ")?);
+    if *new!=*confirm{return Err(invalid("passphrases differ"));}
+    export_selection(source,password.as_bytes(),output,new.as_bytes(),pin,heads)
+}
+pub fn merge_selection_interactive(destination:&Path,source:&Path,pin:&str,heads:&[String])->io::Result<MergeReport>{
+    let first=Zeroizing::new(rpassword::prompt_password("Destination vault passphrase: ")?);
+    let second=Zeroizing::new(rpassword::prompt_password("Source vault passphrase: ")?);
+    merge_selection(destination,first.as_bytes(),source,second.as_bytes(),pin,heads)
+}
+
 /// Attachment chunks and manifest are created in memory in the existing
 /// nexus-chunks-v1 format. All data enters the vault in one transaction.
 pub fn publish_attachment(path:&Path,password:&[u8],key:&ed25519_dalek::SigningKey,title:&str,parents:Vec<String>,data:&[u8])->io::Result<PublicationReport>{
@@ -775,5 +908,53 @@ mod tests{
         let incoming=Snapshot{objects:BTreeMap::from([(id.as_str(),b"other".as_slice())]),revisions:BTreeMap::new()};
         assert!(union_payload(&base,&current,&incoming).is_err());
         assert!(append_record(&mut Vec::new(),1,&id,&vec![0;MAX_REVISION+1]).is_err());
+    }
+
+    #[test]
+    fn selective_share_and_merge_preserve_only_dependency_closure(){
+        let t=tempfile::tempdir().unwrap();
+        let source=t.path().join("source");let destination=t.path().join("destination");
+        let h=library(&source);let d=library(&destination);
+        let key=SigningKey::from_bytes(&[48;32]);let other=SigningKey::from_bytes(&[49;32]);
+        let root=publish(&h,&key,"public root",vec![]);
+        let hidden=publish(&h,&key,"private unrelated branch",vec![]);
+        let orphan=put(&h.objects,b"private orphan").unwrap();
+        let input=t.path().join("input");fs::write(&input,b"shared evidence").unwrap();
+        let leaf=attachments::publish(&h,&other,"selected attachment".into(),&input,vec![root.clone()]).unwrap();
+        let local=publish(&d,&other,"local revision",vec![]);
+        let sv=t.path().join("source.nxl");let dv=t.path().join("destination.nxl");
+        let share=t.path().join("share.nxl");let new=b"share fixture password 123";
+        create(&source,&sv,PASS).unwrap();create(&destination,&dv,PASS).unwrap();
+        let source_before=fs::read(&sv).unwrap();let dest_before=fs::read(&dv).unwrap();
+        let heads=vec![leaf.clone()];
+        let plan=selection_plan(&sv,PASS,&heads).unwrap();
+        assert_eq!(plan.library.revisions,2);assert_eq!(plan.library.attachment_revisions,1);
+        assert_eq!(plan.author_fingerprints.len(),2);assert!(!plan.author_trust_verified);
+        let bad="0".repeat(64);
+        assert!(export_selection(&sv,PASS,&share,new,&bad,&heads).is_err());assert!(!share.exists());
+        assert!(merge_selection(&dv,PASS,&sv,PASS,&bad,&heads).is_err());
+        assert_eq!(fs::read(&dv).unwrap(),dest_before);
+        assert!(selection_plan(&sv,PASS,&[]).is_err());
+        assert!(selection_plan(&sv,PASS,&[leaf.clone(),leaf.clone()]).is_err());
+        assert!(selection_plan(&sv,PASS,&[bad]).is_err());
+        let exported=export_selection(&sv,PASS,&share,new,&plan.source_ciphertext_blake3,&heads).unwrap();
+        assert_eq!(exported.library,plan.library);
+        let session=ReadSession::open(&share,new).unwrap();
+        assert!(session.read(&root).is_ok());assert!(session.read(&leaf).is_ok());
+        assert!(session.read(&hidden).is_err());
+        assert!(!parse(&session.payload).unwrap().objects.contains_key(orphan.as_str()));
+        let out=t.path().join("extracted");
+        extract_attachment(&share,new,&leaf,&out).unwrap();
+        assert_eq!(fs::read(&out).unwrap(),b"shared evidence");
+        let merged=merge_selection(&dv,PASS,&sv,PASS,&plan.source_ciphertext_blake3,&heads).unwrap();
+        assert_eq!(merged.added_revisions,2);assert_eq!(merged.library.revisions,3);
+        let after=fs::read(&dv).unwrap();
+        let result=ReadSession::open(&dv,PASS).unwrap();
+        assert!(result.read(&local).is_ok());assert!(result.read(&root).is_ok());assert!(result.read(&leaf).is_ok());
+        assert!(result.read(&hidden).is_err());
+        assert!(!parse(&result.payload).unwrap().objects.contains_key(orphan.as_str()));
+        assert!(!merge_selection(&dv,PASS,&sv,PASS,&plan.source_ciphertext_blake3,&heads).unwrap().changed);
+        assert_eq!(fs::read(&dv).unwrap(),after);
+        assert_eq!(fs::read(&sv).unwrap(),source_before);
     }
 }
