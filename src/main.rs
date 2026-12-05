@@ -39,6 +39,26 @@ fn addr(value:&str)->io::Result<SocketAddr>{value.parse().map_err(|_|err("expect
 fn main()->io::Result<()>{
     let args:Vec<String>=env::args().collect();
     match args.as_slice(){
+        [_,cmd,root,id,out] if cmd=="export-signed-text"=>{
+            use std::io::Write;
+            let h=history(root)?;
+            let signed=h.read(id)?;
+            let text=String::from_utf8(nexus::get(&h.objects,&signed.revision.object)?).map_err(io::Error::other)?;
+            let capsule=nexus::knowledge::Capsule{format:"nexus-text-capsule-v1".into(),id:id.clone(),signed,text};
+            if !capsule.verify(){return Err(err("only bounded ordinary signed text can be exported"));}
+            let data=serde_json::to_vec(&capsule).map_err(io::Error::other)?;
+            if data.len()>nexus::knowledge::MAX_CAPSULE{return Err(err("capsule exceeds limit"));}
+            let path=Path::new(out);
+            let parent=path.parent().filter(|p|!p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+            let parent=fs::canonicalize(parent)?;
+            if parent.starts_with(fs::canonicalize(root)?){return Err(err("export outside library"));}
+            let mut tmp=tempfile::NamedTempFile::new_in(parent)?;
+            tmp.write_all(&data)?;tmp.as_file().sync_all()?;tmp.persist_noclobber(path).map_err(|e|e.error)?;
+        },
+        [_,cmd,file] if cmd=="inspect-signed-text"=>{
+            let mut data=Vec::new();fs::File::open(file)?.take(nexus::knowledge::MAX_CAPSULE as u64+1).read_to_end(&mut data)?;
+            json(&nexus::knowledge::inspect_capsule(&data).ok_or_else(||err("invalid signed text capsule"))?)?;
+        },
         [_,cmd,cert] if cmd=="certificate-fingerprint"=>{
             let digest=nexus::secure_network::certificate_digest(Path::new(cert))?;
             println!("{}",digest.iter().map(|x|format!("{x:02x}")).collect::<Vec<_>>().join(""));
@@ -222,7 +242,7 @@ fn main()->io::Result<()>{
             network::serve(TcpListener::bind(addr(ip)?)?,Path::new(root))?;
         },
         [_,cmd,root,ip] if cmd=="pull"=>println!("Copied {} objects",network::pull(addr(ip)?,Path::new(root))?),
-        _=>return Err(err("Usage: nexus certificate-fingerprint TLS_CERT | serve-known-peers DB LIB IP:PORT CA CERT KEY REVISION... | peer-approve DB ID CERT_FINGERPRINT LABEL HOSTNAME | peer-list DB | peer-revoke DB ID | pull-known-peer DB ID CACHE LIB IPv4:PORT CA CERT KEY ATTEMPTS | pull-paired-tls CACHE LIB IP:PORT SERVER_NAME CA CERT KEY ATTEMPTS CERT_FINGERPRINT | announce-peer IP:UDP_PORT TLS_PORT IDENTITY_KEY TLS_CERT | discover-peers IPv4:UDP_PORT SECONDS | retry-selection-tls CACHE LIB IP:PORT SERVER_NAME CA CERT KEY ATTEMPTS | resume-selection-tls CACHE LIB IP:PORT SERVER_NAME CA CERT KEY | quote-evidence LIB REVISION QUOTE | serve-selection-tls LIB IP:PORT CA CERT KEY REVISION... | pull-selection-tls LIB IP:PORT SERVER_NAME CA CERT KEY | preview-mobile FILE | import-mobile LIB KEY FILE | export-mobile LIB FILE REVISION... | publish-experiment LIB KEY TITLE EXPR EXPECTED [PARENT ...] | reproduce LIB REVISION | plan-exchange SOURCE DEST REVISION... | exchange SOURCE DEST REVISION... | encrypt-backup INPUT OUTPUT | decrypt-backup INPUT OUTPUT | search-vector LIB QUERY | trace LIB REVISION | version | browse LIB OFFSET LIMIT | read-document LIB REVISION | publish-attachment LIB KEY TITLE FILE [PARENT ...] | extract-attachment LIB REVISION FILE | index LIB DB | search-index DB QUERY | verify-quote LIB REVISION QUOTE POLICY | meta-publish LIB KEY TITLE PATCH [PARENT ...] | meta-view LIB HEAD ... | audit LIB | add-large STORE FILE | extract-large STORE ID FILE | pull-library-tls STAGING DEST OBJECTS_ADDR REVISIONS_ADDR SERVER_NAME CA CERT KEY | add STORE FILE | list STORE | sync SOURCE DEST | keygen-protected KEY | keygen KEY | publish LIB KEY TITLE FILE [--parent ID] [--source URL] | inspect LIB ID | heads LIB | search LIB QUERY | sync-history SOURCE DEST | trust POLICY AUTHOR STATUS | assess LIB ID POLICY | verify-wasm FILE EXPECTED | verify-arithmetic EXPR EXPECTED | pull-library STAGING DEST OBJECTS_ADDR REVISIONS_ADDR | serve-tls STORE IP:PORT CA CERT KEY | pull-tls STORE IP:PORT SERVER_NAME CA CERT KEY | serve-public STORE IP:PORT | pull STORE IP:PORT")),
+        _=>return Err(err("Usage: nexus export-signed-text LIB ID FILE | inspect-signed-text FILE | certificate-fingerprint TLS_CERT | serve-known-peers DB LIB IP:PORT CA CERT KEY REVISION... | peer-approve DB ID CERT_FINGERPRINT LABEL HOSTNAME | peer-list DB | peer-revoke DB ID | pull-known-peer DB ID CACHE LIB IPv4:PORT CA CERT KEY ATTEMPTS | pull-paired-tls CACHE LIB IP:PORT SERVER_NAME CA CERT KEY ATTEMPTS CERT_FINGERPRINT | announce-peer IP:UDP_PORT TLS_PORT IDENTITY_KEY TLS_CERT | discover-peers IPv4:UDP_PORT SECONDS | retry-selection-tls CACHE LIB IP:PORT SERVER_NAME CA CERT KEY ATTEMPTS | resume-selection-tls CACHE LIB IP:PORT SERVER_NAME CA CERT KEY | quote-evidence LIB REVISION QUOTE | serve-selection-tls LIB IP:PORT CA CERT KEY REVISION... | pull-selection-tls LIB IP:PORT SERVER_NAME CA CERT KEY | preview-mobile FILE | import-mobile LIB KEY FILE | export-mobile LIB FILE REVISION... | publish-experiment LIB KEY TITLE EXPR EXPECTED [PARENT ...] | reproduce LIB REVISION | plan-exchange SOURCE DEST REVISION... | exchange SOURCE DEST REVISION... | encrypt-backup INPUT OUTPUT | decrypt-backup INPUT OUTPUT | search-vector LIB QUERY | trace LIB REVISION | version | browse LIB OFFSET LIMIT | read-document LIB REVISION | publish-attachment LIB KEY TITLE FILE [PARENT ...] | extract-attachment LIB REVISION FILE | index LIB DB | search-index DB QUERY | verify-quote LIB REVISION QUOTE POLICY | meta-publish LIB KEY TITLE PATCH [PARENT ...] | meta-view LIB HEAD ... | audit LIB | add-large STORE FILE | extract-large STORE ID FILE | pull-library-tls STAGING DEST OBJECTS_ADDR REVISIONS_ADDR SERVER_NAME CA CERT KEY | add STORE FILE | list STORE | sync SOURCE DEST | keygen-protected KEY | keygen KEY | publish LIB KEY TITLE FILE [--parent ID] [--source URL] | inspect LIB ID | heads LIB | search LIB QUERY | sync-history SOURCE DEST | trust POLICY AUTHOR STATUS | assess LIB ID POLICY | verify-wasm FILE EXPECTED | verify-arithmetic EXPR EXPECTED | pull-library STAGING DEST OBJECTS_ADDR REVISIONS_ADDR | serve-tls STORE IP:PORT CA CERT KEY | pull-tls STORE IP:PORT SERVER_NAME CA CERT KEY | serve-public STORE IP:PORT | pull STORE IP:PORT")),
     }
     Ok(())
 }

@@ -5,6 +5,7 @@ on:
       - 'ios/**'
       - 'mobile-core/**'
       - 'crates/compute/**'
+      - 'crates/knowledge/**'
       - 'crates/discovery/**'
       - 'examples/mobile-drafts.json'
       - '.github/workflows/ios.yml'

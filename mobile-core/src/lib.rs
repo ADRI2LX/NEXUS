@@ -14,6 +14,22 @@ pub unsafe extern "C" fn nexus_compute_evaluate(input:*const u8,len:usize,output
     match result{Ok(Some(v))=>{unsafe{output.write(v)};0},Ok(None)=>1,Err(_)=>2}
 }
 const MAX_SCAN_OUTPUT:usize=32768;
+fn capsule_json(input:&[u8])->Option<Vec<u8>>{
+    let result=nexus_knowledge::inspect_capsule(input)?;
+    let data=serde_json::to_vec(&result).ok()?;
+    (data.len()<=nexus_knowledge::MAX_CAPSULE).then_some(data)
+}
+/// Verify a signed text capsule. Output is unchanged on error.
+/// # Safety
+/// input and output must be valid, initialized for input, and nonoverlapping.
+#[no_mangle]
+pub unsafe extern "C" fn nexus_inspect_capsule(input:*const u8,len:usize,output:*mut u8,capacity:usize)->i32{
+    if input.is_null()||output.is_null()||len==0||len>nexus_knowledge::MAX_CAPSULE||capacity>nexus_knowledge::MAX_CAPSULE{return -1;}
+    match std::panic::catch_unwind(||capsule_json(unsafe{std::slice::from_raw_parts(input,len)})){
+        Ok(Some(data)) if data.len()<=capacity=>{unsafe{std::ptr::copy_nonoverlapping(data.as_ptr(),output,data.len())};data.len() as i32},
+        _=>-1
+    }
+}
 fn scan_json(input:&[u8])->Option<Vec<u8>>{
     if input.is_empty()||input.len()>64{return None;}
     let target=std::str::from_utf8(input).ok()?;
@@ -39,6 +55,15 @@ pub unsafe extern "C" fn nexus_discover_peers(input:*const u8,len:usize,output:*
 mod android{
     use super::*;
     use jni::{JNIEnv,objects::{JClass,JByteArray},sys::{jlongArray,jbyteArray}};
+    #[no_mangle]
+    pub extern "system" fn Java_org_nexus_local_NativeCompute_inspectNative(env:JNIEnv,_class:JClass,bytes:JByteArray)->jbyteArray{
+        let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||{
+            let len=env.get_array_length(&bytes).ok()? as usize;
+            if len==0||len>nexus_knowledge::MAX_CAPSULE{return None;}
+            capsule_json(&env.convert_byte_array(&bytes).ok()?)
+        })).ok().flatten();
+        result.and_then(|data|env.byte_array_from_slice(&data).ok()).map(|a|a.into_raw()).unwrap_or(std::ptr::null_mut())
+    }
     #[no_mangle]
     pub extern "system" fn Java_org_nexus_local_NativeCompute_discoverNative(env:JNIEnv,_class:JClass,bytes:JByteArray)->jbyteArray{
         let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||{

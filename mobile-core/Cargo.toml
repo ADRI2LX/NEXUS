@@ -8,6 +8,7 @@ license = "Apache-2.0"
 nexus-compute = { path = "../crates/compute" }
 nexus-discovery = { path = "../crates/discovery" }
 serde_json = "1"
+nexus-knowledge = { path = "../crates/knowledge" }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"

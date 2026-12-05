@@ -64,3 +64,5 @@ __pycache__/
 /ios/native/
 
 /crates/discovery/target/
+
+/crates/knowledge/target/

@@ -6,6 +6,8 @@ on:
       - 'tools/**'
       - 'src/**'
       - 'crates/compute/**'
+      - 'crates/knowledge/**'
+      - 'crates/discovery/**'
       - 'Cargo.toml'
       - '.github/workflows/desktop.yml'
   workflow_dispatch:
