@@ -92,6 +92,14 @@ pub fn pull_selection_cached(addr:SocketAddr,name:&str,dest:&crate::history::His
 }
 /// Retry only transient transport failures, with a bounded exponential delay.
 pub fn pull_selection_retry(addr:SocketAddr,name:&str,dest:&crate::history::History,stage:&crate::history::History,ca:&Path,cert:&Path,private_key:&Path,max_attempts:usize)->io::Result<SelectionReport>{
+    pull_selection_with_pin(addr,name,dest,stage,ca,cert,private_key,max_attempts,None)
+}
+/// Require an independently approved TLS leaf certificate, in addition to CA and hostname validation.
+pub fn pull_selection_pinned(addr:SocketAddr,name:&str,dest:&crate::history::History,stage:&crate::history::History,ca:&Path,cert:&Path,private_key:&Path,max_attempts:usize,expected:&str)->io::Result<SelectionReport>{
+    if !crate::valid_id(expected){return Err(crate::invalid("expected 64 lowercase hexadecimal certificate fingerprint"));}
+    pull_selection_with_pin(addr,name,dest,stage,ca,cert,private_key,max_attempts,Some(expected))
+}
+fn pull_selection_with_pin(addr:SocketAddr,name:&str,dest:&crate::history::History,stage:&crate::history::History,ca:&Path,cert:&Path,private_key:&Path,max_attempts:usize,expected:Option<&str>)->io::Result<SelectionReport>{
     use std::io::{Read,Write};
     for p in [&stage.objects,&stage.revisions,&dest.objects,&dest.revisions]{
         std::fs::create_dir_all(p)?;
@@ -102,8 +110,13 @@ pub fn pull_selection_retry(addr:SocketAddr,name:&str,dest:&crate::history::Hist
     let config=Arc::new(ClientConfig::builder().with_root_certificates(roots(ca)?).with_client_auth_cert(certs(cert)?,key(private_key)?).map_err(error)?);
     let name=ServerName::try_from(name.to_owned()).map_err(error)?;
     let ((objects,revisions),attempts)=retry(max_attempts,||{
-        let socket=TcpStream::connect_timeout(&addr,Duration::from_secs(10)).map_err(transport_error)?;configure(&socket).map_err(transport_error)?;
-        let conn=ClientConnection::new(config.clone(),name.clone()).map_err(error)?;
+        let mut socket=TcpStream::connect_timeout(&addr,Duration::from_secs(10)).map_err(transport_error)?;configure(&socket).map_err(transport_error)?;
+        let mut conn=ClientConnection::new(config.clone(),name.clone()).map_err(error)?;
+        if let Some(expected)=expected{
+            while conn.is_handshaking(){conn.complete_io(&mut socket).map_err(transport_error)?;}
+            let peer=conn.peer_certificates().and_then(|chain|chain.first()).ok_or_else(||crate::invalid("missing peer certificate"))?;
+            if blake3::hash(peer.as_ref()).to_hex().as_str()!=expected{return Err(crate::invalid("peer certificate fingerprint mismatch"));}
+        }
         let mut stream=Transport(StreamOwned::new(conn,socket));
         stream.write_all(LIBRARY_MAGIC)?;stream.flush()?;
         let mut magic=[0;8];stream.read_exact(&mut magic)?;

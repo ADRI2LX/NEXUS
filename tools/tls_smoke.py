@@ -64,6 +64,24 @@ def main(binary):
         selected=run("publish","library","author.key","Child","child.txt","--parent",parent).stdout.strip()
         (root/"private.txt").write_text("Private knowledge not selected")
         private=run("publish","library","author.key","Private","private.txt").stdout.strip()
+        with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as udp:
+            udp.bind(("127.0.0.1",0));discovery_port=udp.getsockname()[1]
+        discovery_address=f"127.0.0.1:{discovery_port}"
+        with subprocess.Popen([binary,"announce-peer",discovery_address,"7878","author.key","server.pem"],cwd=root,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True) as announcer:
+            try:
+                peers=[]
+                for attempt in range(5):
+                    if announcer.poll() is not None:raise RuntimeError(announcer.stderr.read())
+                    peers=json.loads(run("discover-peers",discovery_address,"1").stdout)
+                    if peers:break
+                assert len(peers)==1 and peers[0]["challenge_verified"] and not peers[0]["trusted"]
+                assert peers[0]["endpoint"]=="127.0.0.1:7878"
+                pin=peers[0]["certificate_fingerprint"]
+                assert len(pin)==64
+            finally:
+                announcer.terminate()
+                try:announcer.wait(timeout=5)
+                except subprocess.TimeoutExpired:announcer.kill();announcer.wait()
         # Real mTLS session deliberately interrupted during the second object.
         ids=sorted([json.loads(run("inspect","library",rid).stdout)["revision"]["object"] for rid in (parent,selected)])
         context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -160,6 +178,14 @@ def main(binary):
                 wrong=run("retry-selection-tls","bad-cache","bad-dest",address,"wrong.invalid","ca.pem","client.pem","client.key","3",check=False)
                 assert wrong.returncode!=0 and "retry " not in wrong.stderr,wrong.stderr
                 assert not list((root/"bad-dest"/"revisions").iterdir())
+                bad_pin="0"*64 if pin!="0"*64 else "1"*64
+                rejected=run("pull-paired-tls","pin-cache","pin-dest",address,"localhost","ca.pem","client.pem","client.key","3",bad_pin,check=False)
+                assert rejected.returncode!=0 and "fingerprint mismatch" in rejected.stderr and "retry " not in rejected.stderr,rejected.stderr
+                assert not list((root/"pin-cache"/"objects").iterdir())
+                assert not list((root/"pin-dest"/"revisions").iterdir())
+                paired=run("pull-paired-tls","pin-cache","pin-dest",address,"localhost","ca.pem","client.pem","client.key","3",pin)
+                assert json.loads(paired.stdout.split("\n",1)[1])["imported"]==2
+                assert run("read-document","pin-dest",private,check=False).returncode!=0
                 first=run("pull-selection-tls","received",address,"localhost","ca.pem","client.pem","client.key").stdout
                 assert "Imported 2 revisions" in first
                 report=json.loads(first.split("\n",1)[1])
