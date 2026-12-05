@@ -48,3 +48,9 @@ Use the independently expected version, platform and exact commit, not values co
 
 ## CI regression fixes
 Windows workspace publication now flushes a writable, non-truncating handle before the atomic no-overwrite link. Failure to flush remains fatal; regression tests check both the handle mode and that a failed flush cannot publish a destination. Android CI caches Robolectric's instrumented SDK Maven downloads and retries the observed Maven Central HTTP 429 error up to two additional times with backoff. It still fails if no matching rate-limit diagnostic is present or attempts are exhausted; APK publication requires successful tests. A dependency outage is not evidence that the client works or that it is broken. Successful exact-commit CI remains mandatory.
+
+
+## Manual release CI evidence gate
+After the four push workflows for the exact main commit have completed, dispatch Release CI evidence on main in GitHub Actions. It requests read-only Actions data and checks complete API pagination, exact commit, main branch, push event and the latest matching result for each required workflow. Missing, failed, skipped, cancelled or incomplete workflows block the CI gate. The JSON report is uploaded even when a valid report indicates CI failure. Malformed or incomplete API input is rejected without producing a report.
+
+The report is a point-in-time CI check, not a signed attestation, physical-device acceptance or production approval. It always marks production_approved false. No tag, release, install or signing action is performed. Run it again after reruns or source changes. The same evaluator can be used offline with trusted API JSON; untrusted or manually fabricated input has no evidentiary value.

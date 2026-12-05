@@ -1,0 +1,33 @@
+name: Release CI evidence
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  evidence:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch exact-commit push workflow runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api --method GET --paginate --slurp \
+            "repos/$GITHUB_REPOSITORY/actions/runs" \
+            -f head_sha="$GITHUB_SHA" -f branch=main -f event=push -f per_page=100 \
+            > "$RUNNER_TEMP/nexus-runs.json"
+      - name: Check CI evidence (does not approve or publish a release)
+        run: python3 tools/release_gate.py --commit "$GITHUB_SHA" --runs-json "$RUNNER_TEMP/nexus-runs.json" --output ci-evidence.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nexus-ci-evidence
+          path: ci-evidence.json
+          if-no-files-found: warn
