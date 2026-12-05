@@ -8,12 +8,16 @@ import tempfile
 import urllib.request
 import json
 import webbrowser
+import sqlite3
+import subprocess
 from http.server import HTTPServer
 
 ROOT=pathlib.Path(__file__).resolve().parent.parent
 if not getattr(sys,"frozen",False):
     sys.path.insert(0,str(ROOT/"tools"))
 import hub
+import workspace_backup
+from ide_store import Store
 from resources import resource
 
 def binary_path():
@@ -35,6 +39,16 @@ def self_test(binary):
                 with opener.open(base+"/translate?source=fr&target=sw&text=Merci",timeout=20) as response:
                     assert "Asante" in response.read().decode("utf-8")
             finally:server.shutdown();thread.join(timeout=5)
+        # Exercise the packaged SQLite snapshot path without a password or network.
+        root=pathlib.Path(d)
+        library=root/"library"
+        store=Store(root/"workspace.db",library)
+        project=store.create_project("Self-test")
+        key=store.save(project,"First","evidence")
+        store.save(project,"Second","preuve",key,1)
+        result=workspace_backup.snapshot(root/"workspace.db",root/"snapshot.db",library)
+        assert result=={"projects":1,"documents":1,"revisions":2}
+        assert Store(root/"snapshot.db",library).revision(key,1)["body"]=="evidence"
     print("Desktop package self-test passed")
 
 def main():
@@ -46,6 +60,8 @@ def main():
     p.add_argument("--self-test",action="store_true")
     p.add_argument("--publish-key",type=pathlib.Path)
     p.add_argument("--workspace-db",type=pathlib.Path)
+    p.add_argument("--workspace-backup",choices=("create","restore","verify"),help="terminal-only encrypted workspace maintenance; does not start the server")
+    p.add_argument("--backup-file",type=pathlib.Path,help="encrypted workspace backup file")
     p.add_argument("--peer-registry",type=pathlib.Path)
     p.add_argument("--model")
     p.add_argument("--embedding-index",type=pathlib.Path)
@@ -56,6 +72,18 @@ def main():
     a=p.parse_args()
     if a.port!=0 and not 1024<=a.port<=65535:p.error("invalid port")
     binary=a.binary.resolve(strict=True)
+    if a.self_test and a.workspace_backup:p.error("self-test and workspace maintenance are mutually exclusive")
+    if bool(a.workspace_backup)!=bool(a.backup_file):p.error("--workspace-backup and --backup-file must be paired")
+    if a.workspace_backup:
+        if a.workspace_backup!="verify" and a.workspace_db is None:p.error("create/restore requires --workspace-db")
+        if a.workspace_backup=="verify" and a.workspace_db is not None:p.error("verify does not accept --workspace-db")
+        try:
+            if a.workspace_backup=="create":result=workspace_backup.backup(binary,a.workspace_db,a.backup_file,a.library)
+            elif a.workspace_backup=="restore":result=workspace_backup.restore(binary,a.backup_file,a.workspace_db,a.library)
+            else:result=workspace_backup.verify_backup(binary,a.backup_file,a.library)
+        except (OSError,ValueError,sqlite3.Error,subprocess.SubprocessError) as error:
+            p.exit(1,f"Workspace maintenance failed: {error}\n")
+        print(json.dumps(result,indent=2));return
     if a.self_test:return self_test(binary)
     a.library.mkdir(parents=True,exist_ok=True)
     with HTTPServer(("127.0.0.1",a.port),hub.make_handler(binary,a.library.resolve(),model=a.model,model_registry=a.model_registry,embedding_index=a.embedding_index,embedding_model=a.embedding_model,publish_key=a.publish_key,trust_policy=a.trust_policy,trusted_only=a.trusted_only,workspace_db=a.workspace_db,peer_registry=a.peer_registry)) as server:

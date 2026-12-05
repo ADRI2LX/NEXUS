@@ -99,3 +99,25 @@ class WorkspaceBackupTest(unittest.TestCase):
         self.assertEqual(Store(self.target, self.library).read(self.key)["body"], "preuve")
         with self.assertRaises(FileExistsError):
             wb.restore(self.binary, self.archive, self.target, self.library)
+
+
+    def test_verify_only_does_not_restore(self):
+        self.archive.write_bytes(b"placeholder")
+        def decrypt(binary, command, source, target):
+            self.assertEqual(command, "decrypt-backup")
+            wb.snapshot(self.source, target, self.library)
+        with patch.object(wb, "run_engine", side_effect=decrypt):
+            result = wb.verify_backup(self.binary, self.archive, self.library)
+        self.assertEqual(result, {"projects": 1, "documents": 1, "revisions": 2,
+                                  "verified": True, "restored": False})
+        self.assertFalse(self.target.exists())
+        self.assertEqual(list(self.root.glob(".nexus-verify-*")), [])
+        self.assertEqual(self.archive.read_bytes(), b"placeholder")
+
+    def test_verify_failure_leaves_no_output(self):
+        self.archive.write_bytes(b"invalid")
+        with patch.object(wb, "run_engine", side_effect=subprocess.CalledProcessError(1, "engine")):
+            with self.assertRaises(subprocess.CalledProcessError):
+                wb.verify_backup(self.binary, self.archive, self.library)
+        self.assertEqual(list(self.root.glob(".nexus-verify-*")), [])
+        self.assertFalse(self.target.exists())

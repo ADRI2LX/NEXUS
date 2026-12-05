@@ -28,4 +28,21 @@ Run these commands from the repository with a trusted compiled NEXUS engine (use
 
 The SQLite online backup API captures committed project, document and history data, including committed WAL pages. The existing Rust Argon2id/XChaCha20-Poly1305 engine prompts on the terminal and authenticates/encrypts the snapshot (64 MiB limit); no password is passed in arguments or environment variables. Recovery checks SQLite integrity, foreign keys, expected schema, current revision and original library scope before publishing a new database without overwrite. Destination parent directories must exist and support hard links. Use the same library path; relocation is not supported. Stop any process using the intended recovery destination, and choose a new filename. Keep an independent copy and rehearse recovery before relying on it.
 
-This utility is source-tree CLI tooling, not yet part of the packaged desktop UI. It does not back up the signed library, keys, models, or unsaved edits. Active SQLite databases are unencrypted. Private temporary plaintext snapshots may remain after a process crash, and deletion is not secure erasure; use trusted directories on an encrypted disk and appropriate OS permissions. Directory fsync/power-loss durability and hostile local filesystem races are not guaranteed. Unit tests exercise actual SQLite and mock the interactive process boundary; Rust encryption has its own tests. Real interactive restore acceptance remains required.
+This utility is available from the source-tree CLI and the packaged desktop terminal launcher; graphical maintenance is not implemented. It does not back up the signed library, keys, models, or unsaved edits. Active SQLite databases are unencrypted. Private temporary plaintext snapshots may remain after a process crash, and deletion is not secure erasure; use trusted directories on an encrypted disk and appropriate OS permissions. Directory fsync/power-loss durability and hostile local filesystem races are not guaranteed. Unit tests exercise actual SQLite and mock the interactive process boundary; Rust encryption has its own tests. Real interactive restore acceptance remains required.
+
+
+### Verify before relying on a backup
+From a terminal, check the passphrase, authenticated envelope, schema and history without creating a recovered database:
+
+    python tools/workspace_backup.py verify --binary target/release/nexus --library ~/.nexus/library --backup ~/nexus-workspace.nxb
+
+The archive parent directory must be writable for private temporary plaintext. Use encrypted storage. The original archive remains unchanged.
+
+### Packaged Desktop maintenance
+Open a terminal in the extracted portable distribution. On Windows use Nexus.exe; on Linux/macOS use ./Nexus. Examples (adjust paths to your actual library and workspace):
+
+    Nexus.exe --workspace-backup create --workspace-db workspace.db --library library --backup-file workspace.nxb
+    Nexus.exe --workspace-backup verify --library library --backup-file workspace.nxb
+    Nexus.exe --workspace-backup restore --workspace-db recovered.db --library library --backup-file workspace.nxb
+
+These commands do not start the web server or browser. Password prompts are handled by the bundled Rust engine on the terminal, not by HTTP forms. A restore always requires a new database filename. The desktop package self-test exercises real SQLite snapshot/history recovery; interactive crypto acceptance on physical hardware remains outstanding.

@@ -147,19 +147,37 @@ def restore(binary, archive, workspace, library):
     return dict(counts, restored=str(workspace), encrypted_at_rest=False)
 
 
+def verify_backup(binary, archive, library):
+    """Authenticate and validate a backup without publishing a recovered database."""
+    binary = Path(binary).resolve(strict=True)
+    archive = path_outside_library(archive, library)
+    regular(archive, MAX_ENVELOPE)
+    with tempfile.TemporaryDirectory(dir=archive.parent, prefix=".nexus-verify-") as tmp:
+        plain = Path(tmp) / "workspace.db"
+        run_engine(binary, "decrypt-backup", archive, plain)
+        counts = validate_snapshot(plain, library)
+    return dict(counts, verified=True, restored=False)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("operation", choices=("create", "restore"))
+    p.add_argument("operation", choices=("create", "restore", "verify"))
     p.add_argument("--binary", required=True)
     p.add_argument("--library", required=True)
-    p.add_argument("--workspace-db", required=True)
+    p.add_argument("--workspace-db")
     p.add_argument("--backup", required=True)
     args = p.parse_args()
+    if args.operation != "verify" and not args.workspace_db:
+        p.error("--workspace-db is required for create or restore")
+    if args.operation == "verify" and args.workspace_db:
+        p.error("verify does not accept a workspace destination")
     try:
         if args.operation == "create":
             result = backup(args.binary, args.workspace_db, args.backup, args.library)
-        else:
+        elif args.operation == "restore":
             result = restore(args.binary, args.backup, args.workspace_db, args.library)
+        else:
+            result = verify_backup(args.binary, args.backup, args.library)
     except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError) as error:
         p.exit(1, f"Workspace backup/recovery failed: {error}\n")
     print(json.dumps(result, indent=2))
