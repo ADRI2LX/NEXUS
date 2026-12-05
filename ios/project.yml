@@ -1,0 +1,21 @@
+name: Nexus
+options:
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  Nexus:
+    type: application
+    platform: iOS
+    sources:
+      - App
+      - Sources/NexusDrafts
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.nexus.local.ios
+        MARKETING_VERSION: "0.53.0"
+        CURRENT_PROJECT_VERSION: "53"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Nexus
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
