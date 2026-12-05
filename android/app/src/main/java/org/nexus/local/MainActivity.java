@@ -33,9 +33,11 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
         boolean dark=(getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
         BG=dark?0xff1b201e:0xfff5f3ed;TEXT=dark?0xfff0eee5:0xff252c29;ACCENT=dark?0xffa9ceb2:0xff315d4b;PANEL=dark?0xff242b27:0xfffffefa;LINE=dark?0xff39423b:0xffdddcd2;MUTED=dark?0xffaab5a9:0xff626b64;
         LinearLayout root=new LinearLayout(this);
+        root.setSaveFromParentEnabled(false);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BG);
         if(Build.VERSION.SDK_INT>=35){root.setOnApplyWindowInsetsListener((v,insets)->{android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);return insets;});}else root.setFitsSystemWindows(true);

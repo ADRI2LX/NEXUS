@@ -2,6 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 @main struct NexusApp: App {
+    @UIApplicationDelegateAdaptor(ScenePrivacy.self) private var privacy
     var body: some Scene { WindowGroup { LibraryScreen() } }
 }
 struct BackupDocument: FileDocument {

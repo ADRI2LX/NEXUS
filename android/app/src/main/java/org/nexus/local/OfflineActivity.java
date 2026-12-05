@@ -61,9 +61,23 @@ public final class OfflineActivity extends Activity {
     private void diagnostic(String action,RuntimeException e){Log.e("NEXUS",action+": "+e.getClass().getSimpleName());}
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        boolean lost=saved!=null&&saved.getBoolean(PrivateUiState.LOST);
+        if(saved!=null){
+            byte[] sealed=saved.getByteArray(PrivateUiState.SEALED);
+            if(sealed!=null){
+                try{saved=PrivateUiState.open(sealed);}
+                catch(Exception e){saved=null;lost=true;}
+            }else{
+                // Do not consume legacy plaintext state from an older build.
+                lost=lost||saved.getBoolean("editing")||saved.getString("export")!=null;
+                saved=null;
+            }
+        }
         palette();
         store=new DraftStore(this);
         pad=(int)(12*getResources().getDisplayMetrics().density);
+        if(lost)Toast.makeText(this,tr("Private editing state unavailable; saved drafts are unchanged.","État privé de l’éditeur indisponible ; les documents enregistrés sont inchangés."),Toast.LENGTH_LONG).show();
         if(saved!=null){
             pendingExport=saved.getString("export");
             lastQuery=saved.getString("query","");pageOffset=saved.getInt("pageOffset");alphabetical=saved.getBoolean("alphabetical");
@@ -115,7 +129,7 @@ public final class OfflineActivity extends Activity {
         r.addView(action(first,true,a),left);r.addView(action(second,false,b),right);
     }
     private void screen(){
-        frame=new LinearLayout(this);frame.setOrientation(LinearLayout.VERTICAL);frame.setBackgroundColor(BG);
+        frame=new LinearLayout(this);frame.setSaveFromParentEnabled(false);frame.setOrientation(LinearLayout.VERTICAL);frame.setBackgroundColor(BG);
         root=column();root.setPadding(dp(20),dp(16),dp(20),dp(24));
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setClipToPadding(false);
         if(Build.VERSION.SDK_INT>=35){
@@ -134,10 +148,10 @@ public final class OfflineActivity extends Activity {
         lp.setMargins(0,dp(5),0,dp(5));box.addView(b,lp);
     }
     private EditText field(LinearLayout box,String hint,String value,int max){
-        EditText e=new EditText(this);e.setHint(hint);e.setHintTextColor(MUTED);e.setTextColor(INK);e.setTextSize(16);e.setText(value);e.setFilters(new InputFilter[]{new InputFilter.LengthFilter(max)});e.setPadding(dp(14),dp(12),dp(14),dp(12));e.setBackground(surface(PANEL,8,LINE));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(0,dp(6),0,dp(8));box.addView(e,lp);return e;
+        EditText e=new EditText(this);e.setSaveEnabled(false);e.setSaveFromParentEnabled(false);e.setHint(hint);e.setHintTextColor(MUTED);e.setTextColor(INK);e.setTextSize(16);e.setText(value);e.setFilters(new InputFilter[]{new InputFilter.LengthFilter(max)});e.setPadding(dp(14),dp(12),dp(14),dp(12));e.setBackground(surface(PANEL,8,LINE));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(0,dp(6),0,dp(8));box.addView(e,lp);return e;
     }
     private void backupPicker(){
-        new AlertDialog.Builder(this).setTitle(tr("Export library backup","Exporter la bibliothèque"))
+        new PrivateDialogBuilder(this).setTitle(tr("Export library backup","Exporter la bibliothèque"))
             .setMessage(tr("This file contains your private drafts in readable, unencrypted JSON. Choose a trusted destination.","Ce fichier contient vos brouillons privés en JSON non chiffré. Choisissez un emplacement de confiance."))
             .setNegativeButton(tr("Cancel","Annuler"),null)
             .setPositiveButton(tr("Continue","Continuer"),(d,w)->{
@@ -146,7 +160,7 @@ public final class OfflineActivity extends Activity {
             }).show();
     }
     private void migrateActiveDrafts(){
-        new AlertDialog.Builder(this).setTitle(tr("Encrypt active drafts?","Chiffrer les brouillons actifs ?"))
+        new PrivateDialogBuilder(this).setTitle(tr("Encrypt active drafts?","Chiffrer les brouillons actifs ?"))
             .setMessage(tr("Saved drafts will move to encrypted storage (4 MiB limit). The original SQLite copy remains unencrypted. Keep an independent portable backup. Losing the device key may prevent access.","Les brouillons enregistrés seront migrés vers un stockage chiffré (4 Mio maximum). La copie SQLite originale reste non chiffrée. Gardez une sauvegarde portable indépendante. La perte de la clé peut empêcher l’accès."))
             .setNegativeButton(tr("Cancel","Annuler"),null)
             .setPositiveButton(tr("Migrate","Migrer"),(dialog,which)->{
@@ -168,7 +182,7 @@ public final class OfflineActivity extends Activity {
             }).show();
     }
     private void deviceDraftRecovery(boolean restore){
-        new AlertDialog.Builder(this)
+        new PrivateDialogBuilder(this)
             .setTitle(restore?tr("Restore device recovery copy","Restaurer la copie locale"):tr("Create device recovery copy","Créer une copie locale"))
             .setMessage(restore?tr("Restore missing drafts from the encrypted device copy. Existing drafts are not overwritten.","Restaure les brouillons manquants depuis la copie chiffrée de cet appareil. Aucun brouillon existant ne sera écrasé."):
                 tr("Replace the previous device recovery copy with all saved drafts (4 MiB limit). The key stays in Android Keystore. This copy cannot survive app removal or key loss; keep a separate portable backup. This is separate from active draft storage.","Remplace la copie locale précédente par les brouillons enregistrés (4 Mio maximum). La clé reste dans Android Keystore. La désinstallation ou la perte de la clé rend cette copie inutilisable ; gardez une sauvegarde portable séparée. Cette copie est distincte du stockage actif."))
@@ -207,7 +221,7 @@ public final class OfflineActivity extends Activity {
         if(data==null||data.getData()==null)return;
         try(java.io.InputStream in=getContentResolver().openInputStream(data.getData())){
             java.util.List<DraftBackup.Entry> entries=DraftBackup.decode(in);
-            new AlertDialog.Builder(this).setTitle(tr("Restore documents?","Restaurer les documents ?"))
+            new PrivateDialogBuilder(this).setTitle(tr("Restore documents?","Restaurer les documents ?"))
                 .setMessage(entries.size()+tr(" entries. Existing drafts will not be overwritten; identical drafts are skipped."," entrées. Aucun brouillon existant ne sera écrasé ; les doublons seront ignorés."))
                 .setNegativeButton(tr("Cancel","Annuler"),null)
                 .setPositiveButton(tr("Restore","Restaurer"),(d,w)->{
@@ -236,7 +250,7 @@ public final class OfflineActivity extends Activity {
         EditText pin=field(panel,tr("Receiver certificate fingerprint","Empreinte du certificat destinataire"),"",64);pin.setSingleLine(true);
         TextView status=label(panel,"",14,INK,false);
         ScrollView scroll=new ScrollView(this);scroll.addView(panel);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(tr("Direct share","Partage direct")).setView(scroll).setPositiveButton(tr("Share","Partager"),null).setNegativeButton(tr("Close","Fermer"),null).create();
+        AlertDialog dialog=new PrivateDialogBuilder(this).setTitle(tr("Direct share","Partage direct")).setView(scroll).setPositiveButton(tr("Share","Partager"),null).setNegativeButton(tr("Close","Fermer"),null).create();
         dialog.show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             String approved=pin.getText().toString().trim();
@@ -264,7 +278,7 @@ public final class OfflineActivity extends Activity {
         EditText pin=field(panel,tr("Server certificate fingerprint","Empreinte du certificat serveur"),"",64);pin.setSingleLine(true);
         TextView status=label(panel,"",14,INK,false);
         ScrollView scroll=new ScrollView(this);scroll.addView(panel);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(tr("Direct signed transfer","Transfert signé direct")).setView(scroll).setPositiveButton(tr("Receive","Recevoir"),null).setNegativeButton(tr("Close","Fermer"),null).create();
+        AlertDialog dialog=new PrivateDialogBuilder(this).setTitle(tr("Direct signed transfer","Transfert signé direct")).setView(scroll).setPositiveButton(tr("Receive","Recevoir"),null).setNegativeButton(tr("Close","Fermer"),null).create();
         dialog.show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             String expected=pin.getText().toString().trim();
@@ -293,7 +307,7 @@ public final class OfflineActivity extends Activity {
         EditText confirm=restore?null:field(panel,tr("Repeat passphrase","Confirmer la phrase secrète"),"",256);
         if(confirm!=null)confirm.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         TextView status=label(panel,"",14,INK,false);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(restore?tr("Restore encrypted backup","Restaurer la sauvegarde chiffrée"):tr("Encrypt signed backup","Chiffrer la sauvegarde signée")).setView(panel).setPositiveButton(restore?tr("Restore","Restaurer"):tr("Encrypt","Chiffrer"),null).setNegativeButton(tr("Cancel","Annuler"),null).create();
+        AlertDialog dialog=new PrivateDialogBuilder(this).setTitle(restore?tr("Restore encrypted backup","Restaurer la sauvegarde chiffrée"):tr("Encrypt signed backup","Chiffrer la sauvegarde signée")).setView(panel).setPositiveButton(restore?tr("Restore","Restaurer"):tr("Encrypt","Chiffrer"),null).setNegativeButton(tr("Cancel","Annuler"),null).create();
         dialog.show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             String secret=pass.getText().toString();
@@ -333,10 +347,10 @@ public final class OfflineActivity extends Activity {
         String revisionId=doc.getString("id");
         button(panel,tr("Create child revision","Créer une révision enfant"),()->authorDialog(revisionId));
         button(panel,tr("Verify local ancestry","Vérifier l’historique local"),()->{
-            try{org.json.JSONObject r=new org.json.JSONObject(NativeCompute.library(getFilesDir(),"ancestry",revisionId,""));new AlertDialog.Builder(this).setMessage(r.getInt("verified_revisions")+tr(" verified revisions; missing ancestors: "," révisions vérifiées ; ancêtres absents : ")+r.getJSONArray("missing_parents").length()).setPositiveButton("OK",null).show();}catch(Exception e){Toast.makeText(this,tr("Ancestry verification failed","Vérification de l’historique échouée"),Toast.LENGTH_LONG).show();}
+            try{org.json.JSONObject r=new org.json.JSONObject(NativeCompute.library(getFilesDir(),"ancestry",revisionId,""));new PrivateDialogBuilder(this).setMessage(r.getInt("verified_revisions")+tr(" verified revisions; missing ancestors: "," révisions vérifiées ; ancêtres absents : ")+r.getJSONArray("missing_parents").length()).setPositiveButton("OK",null).show();}catch(Exception e){Toast.makeText(this,tr("Ancestry verification failed","Vérification de l’historique échouée"),Toast.LENGTH_LONG).show();}
         });
         button(panel,tr("Export this signed document","Exporter ce document signé"),()->exportSignedBundle(revisionId));
-        button(panel,tr("Export complete branch","Exporter la branche complète"),()->new AlertDialog.Builder(this).setMessage(tr("Exports this document and all its verified ancestors, unencrypted. Review their content before sharing. Missing ancestors or a batch over 1 MiB will be rejected.","Exporte ce document et tous ses ancêtres vérifiés, sans chiffrement. Vérifiez leur contenu avant partage. Ancêtres absents ou lot supérieur à 1 Mio : refus.")).setNegativeButton(tr("Cancel","Annuler"),null).setPositiveButton(tr("Export","Exporter"),(d,w)->exportSignedBundle(revisionId,true)).show());
+        button(panel,tr("Export complete branch","Exporter la branche complète"),()->new PrivateDialogBuilder(this).setMessage(tr("Exports this document and all its verified ancestors, unencrypted. Review their content before sharing. Missing ancestors or a batch over 1 MiB will be rejected.","Exporte ce document et tous ses ancêtres vérifiés, sans chiffrement. Vérifiez leur contenu avant partage. Ancêtres absents ou lot supérieur à 1 Mio : refus.")).setNegativeButton(tr("Cancel","Annuler"),null).setPositiveButton(tr("Export","Exporter"),(d,w)->exportSignedBundle(revisionId,true)).show());
         button(panel,tr("Share this document directly","Partager ce document directement"),()->{
             selectedForSend=revisionId;selectedBranchForSend=false;
             startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),SENDER_PROFILE);
@@ -346,7 +360,7 @@ public final class OfflineActivity extends Activity {
             startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),SENDER_PROFILE);
         });
         ScrollView scroll=new ScrollView(this);scroll.addView(panel);
-        new AlertDialog.Builder(this).setTitle(tr("Signed knowledge","Connaissance signée")).setView(scroll).setPositiveButton(tr("Close","Fermer"),null).show();
+        new PrivateDialogBuilder(this).setTitle(tr("Signed knowledge","Connaissance signée")).setView(scroll).setPositiveButton(tr("Close","Fermer"),null).show();
     }
     private void authorRecovery(String recovery){
         boolean restore=recovery!=null;
@@ -355,7 +369,7 @@ public final class OfflineActivity extends Activity {
         EditText pass=field(panel,tr("Original passphrase","Phrase secrète originale"),"",256);pass.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         EditText pin=restore?field(panel,tr("Original trusted fingerprint","Empreinte originale de confiance"),"",64):null;
         TextView status=label(panel,"",14,INK,false);status.setTextIsSelectable(true);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(tr("Author identity recovery","Récupération d’identité")).setView(panel).setPositiveButton(restore?tr("Restore","Restaurer"):tr("Export","Exporter"),null).setNegativeButton(tr("Close","Fermer"),null).create();
+        AlertDialog dialog=new PrivateDialogBuilder(this).setTitle(tr("Author identity recovery","Récupération d’identité")).setView(panel).setPositiveButton(restore?tr("Restore","Restaurer"):tr("Export","Exporter"),null).setNegativeButton(tr("Close","Fermer"),null).create();
         dialog.show();
         dialog.getButton(-1).setOnClickListener(v->{
             String secret=pass.getText().toString(),expected=restore?pin.getText().toString().trim():"";
@@ -388,7 +402,7 @@ public final class OfflineActivity extends Activity {
         if(!parent.isEmpty())label(panel,tr("Parent revision: ","Révision parente : ")+parent,12,MUTED,false);
         TextView status=label(panel,"",14,INK,false);status.setTextIsSelectable(true);
         ScrollView scroll=new ScrollView(this);scroll.addView(panel);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(tr("Sign knowledge","Signer une connaissance")).setView(scroll).setPositiveButton(tr("Sign and save","Signer et enregistrer"),null).setNeutralButton(tr("Create identity","Créer identité"),null).setNegativeButton(tr("Close","Fermer"),null).create();
+        AlertDialog dialog=new PrivateDialogBuilder(this).setTitle(tr("Sign knowledge","Signer une connaissance")).setView(scroll).setPositiveButton(tr("Sign and save","Signer et enregistrer"),null).setNeutralButton(tr("Create identity","Créer identité"),null).setNegativeButton(tr("Close","Fermer"),null).create();
         dialog.show();
         java.util.function.Consumer<Boolean> run=creating->{
             String secret=pass.getText().toString();
@@ -412,7 +426,7 @@ public final class OfflineActivity extends Activity {
     private void evaluateLearningPlan(byte[] bytes) throws Exception {
         String plan=StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString();
         new org.json.JSONObject(plan);
-        new AlertDialog.Builder(this).setTitle(tr("Evaluate local learning","Évaluer l’apprentissage local")).setMessage(tr("Train a small candidate on explicitly labeled signed documents. Nothing is published or activated. Labels are supplied by the curator.","Entraîner un petit modèle candidat sur des documents signés étiquetés explicitement. Rien n’est publié ni activé. Les étiquettes sont fournies par le curateur.")).setNegativeButton(tr("Cancel","Annuler"),null).setPositiveButton(tr("Evaluate","Évaluer"),(d,w)->{
+        new PrivateDialogBuilder(this).setTitle(tr("Evaluate local learning","Évaluer l’apprentissage local")).setMessage(tr("Train a small candidate on explicitly labeled signed documents. Nothing is published or activated. Labels are supplied by the curator.","Entraîner un petit modèle candidat sur des documents signés étiquetés explicitement. Rien n’est publié ni activé. Les étiquettes sont fournies par le curateur.")).setNegativeButton(tr("Cancel","Annuler"),null).setPositiveButton(tr("Evaluate","Évaluer"),(d,w)->{
             new Thread(()->{
                 String result;
                 try{
@@ -420,7 +434,7 @@ public final class OfflineActivity extends Activity {
                     result=tr("Training rows: ","Documents d’entraînement : ")+report.getInt("train_rows")+"\n"+tr("Test rows: ","Documents de test : ")+report.getInt("test_rows")+"\n"+tr("Accuracy: ","Exactitude : ")+String.format(java.util.Locale.ROOT,"%.1f%%",100*report.getDouble("accuracy"))+"\n"+tr("Balanced accuracy: ","Exactitude équilibrée : ")+String.format(java.util.Locale.ROOT,"%.1f%%",100*report.getDouble("balanced_accuracy"))+"\n"+tr("Majority baseline: ","Référence majoritaire : ")+String.format(java.util.Locale.ROOT,"%.1f%%",100*report.getDouble("majority_baseline"))+"\n"+(report.getBoolean("candidate_meets_minimum")?tr("Minimum experimental gates met","Seuils expérimentaux atteints"):tr("Insufficient evaluation for a suggestion","Évaluation insuffisante pour une suggestion"))+"\n"+tr("No model activated","Aucun modèle activé");
                     if(!report.isNull("suggestion"))result+="\n"+tr("Candidate suggestion: ","Suggestion du candidat : ")+report.getString("suggestion");
                 }catch(Exception e){result=tr("Evaluation rejected: invalid plan, missing documents or repeated data","Évaluation refusée : plan invalide, documents manquants ou données répétées");}
-                final String display=result;runOnUiThread(()->{if(!isDestroyed())new AlertDialog.Builder(this).setTitle(tr("Learning report","Rapport d’apprentissage")).setMessage(display).setPositiveButton("OK",null).show();});
+                final String display=result;runOnUiThread(()->{if(!isDestroyed())new PrivateDialogBuilder(this).setTitle(tr("Learning report","Rapport d’apprentissage")).setMessage(display).setPositiveButton("OK",null).show();});
             },"nexus-learning").start();
         }).show();
     }
@@ -430,7 +444,7 @@ public final class OfflineActivity extends Activity {
         EditText query=field(panel,tr("Search terms","Termes de recherche"),"",200);
         TextView output=label(panel,"",15,INK,false);output.setTextIsSelectable(true);
         ScrollView scroll=new ScrollView(this);scroll.addView(panel);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(tr("Evidence assistant","Assistant de preuves")).setView(scroll).setPositiveButton(tr("Find evidence","Chercher les preuves"),null).setNegativeButton(tr("Close","Fermer"),null).create();
+        AlertDialog dialog=new PrivateDialogBuilder(this).setTitle(tr("Evidence assistant","Assistant de preuves")).setView(scroll).setPositiveButton(tr("Find evidence","Chercher les preuves"),null).setNegativeButton(tr("Close","Fermer"),null).create();
         dialog.show();
         dialog.getButton(-1).setOnClickListener(v->{
             String q=query.getText().toString().trim();dialog.getButton(-1).setEnabled(false);output.setText(tr("Searching…","Recherche…"));
@@ -452,7 +466,7 @@ public final class OfflineActivity extends Activity {
         android.widget.CheckBox vector=new android.widget.CheckBox(this);vector.setText(tr("TF-IDF relevance (partial matches)","Pertinence TF-IDF (correspondances partielles)"));panel.addView(vector);
         LinearLayout rows=column();panel.addView(rows);
         ScrollView scroll=new ScrollView(this);scroll.addView(panel);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(tr("Signed knowledge","Connaissances signées")).setView(scroll).setPositiveButton(tr("Close","Fermer"),null).create();
+        AlertDialog dialog=new PrivateDialogBuilder(this).setTitle(tr("Signed knowledge","Connaissances signées")).setView(scroll).setPositiveButton(tr("Close","Fermer"),null).create();
         TextView status=label(rows,tr("Verifying library…","Vérification de la bibliothèque…"),14,MUTED,false);
         dialog.show();
         Runnable refresh=()->{
@@ -516,7 +530,7 @@ public final class OfflineActivity extends Activity {
             catch(Exception e){Toast.makeText(this,tr("Browser unavailable","Navigateur indisponible"),Toast.LENGTH_SHORT).show();}
         });
         ScrollView scroll=new ScrollView(this);scroll.addView(panel);
-        new AlertDialog.Builder(this).setTitle(tr("Application updates","Mises à jour")).setView(scroll).setPositiveButton(tr("Close","Fermer"),null).show();
+        new PrivateDialogBuilder(this).setTitle(tr("Application updates","Mises à jour")).setView(scroll).setPositiveButton(tr("Close","Fermer"),null).show();
     }
     private void peerDialog(){
         LinearLayout panel=column();
@@ -528,7 +542,7 @@ public final class OfflineActivity extends Activity {
         Button scan=action(tr("Discover peer","Découvrir l’appareil"),true,()->{});
         panel.addView(scan);
         ScrollView scroll=new ScrollView(this);scroll.addView(panel);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(tr("Local network","Réseau local")).setView(scroll).setPositiveButton(tr("Close","Fermer"),null).create();
+        AlertDialog dialog=new PrivateDialogBuilder(this).setTitle(tr("Local network","Réseau local")).setView(scroll).setPositiveButton(tr("Close","Fermer"),null).create();
         scan.setOnClickListener(v->{
             String address=target.getText().toString().trim();
             scan.setEnabled(false);result.setText(tr("Discovering…","Recherche…"));
@@ -558,7 +572,7 @@ public final class OfflineActivity extends Activity {
             try{result.setText(new org.json.JSONObject(NativeCompute.library(getFilesDir(),"scientific","",expression.getText().toString())).getString("result"));}
             catch(Exception e){result.setText(tr("Invalid expression or overflow","Expression invalide ou dépassement"));}
         });
-        new AlertDialog.Builder(this).setTitle(tr("Exact scientific laboratory","Laboratoire scientifique exact")).setView(panel).setPositiveButton(tr("Close","Fermer"),null).show();
+        new PrivateDialogBuilder(this).setTitle(tr("Exact scientific laboratory","Laboratoire scientifique exact")).setView(panel).setPositiveButton(tr("Close","Fermer"),null).show();
     }
     private void computeDialog(){
         LinearLayout panel=column();
@@ -575,7 +589,7 @@ public final class OfflineActivity extends Activity {
             catch(IllegalStateException e){result.setText(tr("Native engine unavailable","Moteur natif indisponible"));}
         });
         button(panel,tr("Scientific calculations","Calculs scientifiques"),this::scientificDialog);
-        new AlertDialog.Builder(this).setTitle(tr("NEXUS laboratory","Laboratoire NEXUS")).setView(panel).setPositiveButton(tr("Close","Fermer"),null).show();
+        new PrivateDialogBuilder(this).setTitle(tr("NEXUS laboratory","Laboratoire NEXUS")).setView(panel).setPositiveButton(tr("Close","Fermer"),null).show();
     }
     private void importText(){
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("text/plain").addCategory(Intent.CATEGORY_OPENABLE);
@@ -613,7 +627,7 @@ public final class OfflineActivity extends Activity {
         button(root,tr("Import signed batch","Importer un lot signé"),()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),BUNDLE_IMPORT));
         button(root,tr("Encrypted signed backup","Sauvegarde signée chiffrée"),()->encryptedBackupDialog(null));
         button(root,tr("Restore encrypted backup","Restaurer la sauvegarde chiffrée"),()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),ENCRYPTED_RESTORE));
-        button(root,tr("Export signed library (up to 1 MiB)","Exporter la bibliothèque signée (1 Mio max.)"),()->new AlertDialog.Builder(this).setMessage(tr("Unencrypted signed documents. Choose a trusted destination.","Documents signés non chiffrés. Choisissez un emplacement de confiance.")).setNegativeButton(tr("Cancel","Annuler"),null).setPositiveButton(tr("Export","Exporter"),(d,w)->exportSignedBundle("")).show());
+        button(root,tr("Export signed library (up to 1 MiB)","Exporter la bibliothèque signée (1 Mio max.)"),()->new PrivateDialogBuilder(this).setMessage(tr("Unencrypted signed documents. Choose a trusted destination.","Documents signés non chiffrés. Choisissez un emplacement de confiance.")).setNegativeButton(tr("Cancel","Annuler"),null).setPositiveButton(tr("Export","Exporter"),(d,w)->exportSignedBundle("")).show());
         button(root,tr("Application updates","Mises à jour"),this::updateDialog);
         label(root,tr("Library care","Gestion de la bibliothèque"),18,INK,true);
         label(root,store.isEncrypted()?tr("Encrypted draft storage selected","Stockage chiffré sélectionné"):tr("Standard draft storage","Stockage standard"),14,MUTED,true);
@@ -679,7 +693,7 @@ public final class OfflineActivity extends Activity {
                 i.putExtra(Intent.EXTRA_TEXT,draft.title+"\n\n"+draft.text);
                 startActivity(Intent.createChooser(i,"Share draft with an app you trust"));
             });
-            button(root,tr("Delete saved draft","Supprimer le document enregistré"),()->new AlertDialog.Builder(this).setTitle("Delete draft?")
+            button(root,tr("Delete saved draft","Supprimer le document enregistré"),()->new PrivateDialogBuilder(this).setTitle("Delete draft?")
                 .setMessage("This removes the local database entry, not any exported copies.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Delete",(dialog,which)->{try{store.removeChecked(draft.id,initialTitle,initialBody);home();}catch(RuntimeException e){diagnostic("Delete draft",e);Toast.makeText(this,tr("Delete failed","Suppression impossible"),Toast.LENGTH_LONG).show();}}).show());
         }
@@ -690,18 +704,25 @@ public final class OfflineActivity extends Activity {
     }
     private void leaveEditor(){
         if(!dirty()){home();return;}
-        new AlertDialog.Builder(this).setTitle(tr("Unsaved changes","Modifications non enregistrées"))
+        new PrivateDialogBuilder(this).setTitle(tr("Unsaved changes","Modifications non enregistrées"))
             .setMessage(tr("Leave without saving this text?","Quitter sans enregistrer ce texte ?"))
             .setNegativeButton(tr("Keep editing","Continuer à écrire"),null)
             .setPositiveButton(tr("Discard","Abandonner"),(d,w)->home()).show();
     }
     @Override protected void onSaveInstanceState(Bundle out){
-        super.onSaveInstanceState(out);out.putString("export",pendingExport);out.putString("query",lastQuery);out.putInt("pageOffset",pageOffset);out.putBoolean("alphabetical",alphabetical);
-        out.putBoolean("editing",editing);
+        super.onSaveInstanceState(out);
+        // Do not persist sensitive view hierarchy or editor strings in clear text.
+        out.remove("android:viewHierarchyState");
+        Bundle state=new Bundle();
+        state.putString("export",pendingExport);state.putString("query",lastQuery);state.putInt("pageOffset",pageOffset);state.putBoolean("alphabetical",alphabetical);
+        state.putBoolean("editing",editing);
         if(editing&&editorTitle!=null&&editorBody!=null){
-            out.putLong("editorId",editorId);out.putString("title",editorTitle.getText().toString());out.putString("body",editorBody.getText().toString());
-            out.putString("initialTitle",initialTitle);out.putString("initialBody",initialBody);
+            state.putLong("editorId",editorId);state.putString("title",editorTitle.getText().toString());state.putString("body",editorBody.getText().toString());
+            state.putString("initialTitle",initialTitle);state.putString("initialBody",initialBody);
         }
+        try{out.putByteArray(PrivateUiState.SEALED,PrivateUiState.seal(state));}
+        catch(Exception e){out.putBoolean(PrivateUiState.LOST,true);}
+        finally{state.clear();}
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
@@ -745,7 +766,7 @@ public final class OfflineActivity extends Activity {
                         report=tr("APK bytes match the signed manifest. Android must still verify the app signing certificate during manual installation. No installation performed.","Les octets de l’APK correspondent au manifeste signé. Android doit encore contrôler le certificat de signature de l’application lors de l’installation manuelle. Aucune installation effectuée.");
                     }catch(Exception e){report=tr("APK verification failed","Vérification de l’APK échouée");}
                     finally{if(temp!=null){try(java.nio.file.DirectoryStream<java.nio.file.Path> entries=java.nio.file.Files.newDirectoryStream(temp)){for(java.nio.file.Path f:entries)java.nio.file.Files.deleteIfExists(f);}catch(Exception ignored){}try{java.nio.file.Files.deleteIfExists(temp);}catch(Exception ignored){}}}
-                    final String display=report;runOnUiThread(()->{if(!isDestroyed())new AlertDialog.Builder(this).setMessage(display).setPositiveButton("OK",null).show();});
+                    final String display=report;runOnUiThread(()->{if(!isDestroyed())new PrivateDialogBuilder(this).setMessage(display).setPositiveButton("OK",null).show();});
                 },"nexus-update-package").start();
             }return;
         }
@@ -783,11 +804,11 @@ public final class OfflineActivity extends Activity {
             if(result==RESULT_OK&&data!=null&&data.getData()!=null){
                 try(java.io.InputStream in=getContentResolver().openInputStream(data.getData())){
                     byte[] bytes=boundedBytes(in,1048576);
-                    new AlertDialog.Builder(this).setTitle(tr("Import signed batch?","Importer le lot signé ?")).setMessage(tr("Each signature is verified before adding documents. Existing documents are not replaced.","Chaque signature est vérifiée avant l’ajout. Les documents existants ne sont pas remplacés."))
+                    new PrivateDialogBuilder(this).setTitle(tr("Import signed batch?","Importer le lot signé ?")).setMessage(tr("Each signature is verified before adding documents. Existing documents are not replaced.","Chaque signature est vérifiée avant l’ajout. Les documents existants ne sont pas remplacés."))
                     .setNegativeButton(tr("Cancel","Annuler"),null).setPositiveButton(tr("Import","Importer"),(d,w)->{
                         try{
                             org.json.JSONObject report=new org.json.JSONObject(NativeCompute.library(getFilesDir(),"import-bundle","",new String(bytes,StandardCharsets.UTF_8)));
-                            new AlertDialog.Builder(this).setMessage(report.getInt("documents")+tr(" verified documents in batch. Missing parents: "," documents vérifiés dans le lot. Parents absents : ")+report.getJSONArray("missing_parents").length()).setPositiveButton("OK",null).show();
+                            new PrivateDialogBuilder(this).setMessage(report.getInt("documents")+tr(" verified documents in batch. Missing parents: "," documents vérifiés dans le lot. Parents absents : ")+report.getJSONArray("missing_parents").length()).setPositiveButton("OK",null).show();
                         }catch(Exception e){Toast.makeText(this,tr("Import rejected or storage error","Import refusé ou erreur de stockage"),Toast.LENGTH_LONG).show();}
                     }).show();
                 }catch(Exception e){Toast.makeText(this,tr("Invalid batch file","Fichier de lot invalide"),Toast.LENGTH_LONG).show();}
@@ -797,7 +818,7 @@ public final class OfflineActivity extends Activity {
             if(result==RESULT_OK&&data!=null&&data.getData()!=null){
                 try(java.io.InputStream in=getContentResolver().openInputStream(data.getData())){
                     byte[] bytes=boundedCapsule(in);org.json.JSONObject doc=NativeCompute.inspect(bytes);
-                    new AlertDialog.Builder(this).setTitle(tr("Save verified signed text?","Enregistrer le texte signé vérifié ?")).setMessage(tr("Adds this signed document without replacing existing knowledge. Duplicates are ignored.","Ajoute ce document signé sans remplacer les connaissances existantes. Les doublons sont ignorés."))
+                    new PrivateDialogBuilder(this).setTitle(tr("Save verified signed text?","Enregistrer le texte signé vérifié ?")).setMessage(tr("Adds this signed document without replacing existing knowledge. Duplicates are ignored.","Ajoute ce document signé sans remplacer les connaissances existantes. Les doublons sont ignorés."))
                     .setNegativeButton(tr("Cancel","Annuler"),null).setPositiveButton(tr("Save","Enregistrer"),(d,w)->{
                         try{NativeCompute.library(getFilesDir(),"import","",new String(bytes,StandardCharsets.UTF_8));showCapsule(doc);}
                         catch(Exception e){Toast.makeText(this,tr("Save failed","Enregistrement échoué"),Toast.LENGTH_LONG).show();}
