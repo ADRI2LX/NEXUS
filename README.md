@@ -373,3 +373,6 @@ Shared streaming signed package verifier for desktop, Android and iOS. Select a 
 
 ## v0.92: native authoring foundation and evidence retrieval
 Shared Rust author module creates a random Ed25519 author key encrypted with the existing Argon2id/XChaCha20-Poly1305 envelope, with an author-specific plaintext domain. No overwrite. Explicit passphrase required for signing; signed text may reference a complete local parent chain. Mobile bridge exposes creation, fingerprint and publication; private key is separate from TLS/release keys. Evidence retrieval returns up to eight verbatim signed passages with original UTF-8 byte offsets and matched-term counts. No generative model, factual certification or automated publication. Tests cover wrong passwords, no replacement, revision ancestry and exact multilingual excerpts. Native controls follow.
+
+## v0.93: native author and evidence workspaces
+Android/iOS expose explicit encrypted author identity creation, local signed document and child revision publishing, and verbatim evidence search with revision identifiers and offsets. Password fields and background workers for expensive operations. No automatic publication or model generation. Lost author passwords cannot be recovered; author key backup/rotation and OS keystore integration remain pending. Versions aligned to 0.93.0.

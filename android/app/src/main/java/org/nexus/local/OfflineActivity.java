@@ -279,6 +279,7 @@ public final class OfflineActivity extends Activity {
         TextView details=label(panel,tr("Author: ","Auteur : ")+doc.getString("author")+"\n"+doc.getString("id")+"\n\n"+doc.getString("text"),15,INK,false);
         details.setTextIsSelectable(true);
         String revisionId=doc.getString("id");
+        button(panel,tr("Create child revision","Créer une révision enfant"),()->authorDialog(revisionId));
         button(panel,tr("Verify local ancestry","Vérifier l’historique local"),()->{
             try{org.json.JSONObject r=new org.json.JSONObject(NativeCompute.library(getFilesDir(),"ancestry",revisionId,""));new AlertDialog.Builder(this).setMessage(r.getInt("verified_revisions")+tr(" verified revisions; missing ancestors: "," révisions vérifiées ; ancêtres absents : ")+r.getJSONArray("missing_parents").length()).setPositiveButton("OK",null).show();}catch(Exception e){Toast.makeText(this,tr("Ancestry verification failed","Vérification de l’historique échouée"),Toast.LENGTH_LONG).show();}
         });
@@ -289,6 +290,58 @@ public final class OfflineActivity extends Activity {
         });
         ScrollView scroll=new ScrollView(this);scroll.addView(panel);
         new AlertDialog.Builder(this).setTitle(tr("Signed knowledge","Connaissance signée")).setView(scroll).setPositiveButton(tr("Close","Fermer"),null).show();
+    }
+    private void authorDialog(String parent){
+        LinearLayout panel=column();
+        label(panel,tr("Local author identity. Protect the passphrase: no password recovery. Signing is not proof of factual truth.","Identité locale d’auteur. Conservez la phrase secrète : aucune récupération du mot de passe. Une signature ne prouve pas la vérité."),14,MUTED,false);
+        EditText pass=field(panel,tr("Passphrase","Phrase secrète"),"",256);pass.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        EditText confirm=field(panel,tr("Repeat for new identity","Confirmer pour créer une identité"),"",256);confirm.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        EditText title=field(panel,tr("Title","Titre"),"",200);
+        EditText content=field(panel,tr("Knowledge text","Texte de connaissance"),"",32768);content.setMinLines(5);
+        if(!parent.isEmpty())label(panel,tr("Parent revision: ","Révision parente : ")+parent,12,MUTED,false);
+        TextView status=label(panel,"",14,INK,false);status.setTextIsSelectable(true);
+        ScrollView scroll=new ScrollView(this);scroll.addView(panel);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(tr("Sign knowledge","Signer une connaissance")).setView(scroll).setPositiveButton(tr("Sign and save","Signer et enregistrer"),null).setNeutralButton(tr("Create identity","Créer identité"),null).setNegativeButton(tr("Close","Fermer"),null).create();
+        dialog.show();
+        java.util.function.Consumer<Boolean> run=creating->{
+            String secret=pass.getText().toString();
+            if(secret.getBytes(StandardCharsets.UTF_8).length<12||(creating&&!secret.equals(confirm.getText().toString()))){status.setText(tr("Passphrase too short or confirmation differs","Phrase trop courte ou confirmation différente"));return;}
+            String t=title.getText().toString(),body=content.getText().toString();
+            pass.setText("");confirm.setText("");
+            dialog.setCancelable(false);dialog.getButton(-1).setEnabled(false);dialog.getButton(-2).setEnabled(false);dialog.getButton(-3).setEnabled(false);
+            status.setText(tr("Working…","Traitement…"));
+            new Thread(()->{
+                String result;
+                try{
+                    org.json.JSONObject payload=new org.json.JSONObject().put("title",t).put("text",body).put("parent",parent);
+                    org.json.JSONObject r=new org.json.JSONObject(NativeCompute.library(getFilesDir(),creating?"author-create":"author-publish","",creating?"":payload.toString(),secret));
+                    result=(creating?tr("Author fingerprint: ","Empreinte d’auteur : "):tr("Signed revision saved: ","Révision signée enregistrée : "))+r.getString(creating?"fingerprint":"id");
+                }catch(Exception e){result=tr("Operation rejected: invalid data, passphrase, existing identity or missing ancestry","Opération refusée : données, phrase secrète, identité existante ou ancêtres absents");}
+                final String display=result;runOnUiThread(()->{if(!isDestroyed()&&dialog.isShowing()){status.setText(display);dialog.setCancelable(true);dialog.getButton(-1).setEnabled(true);dialog.getButton(-2).setEnabled(true);dialog.getButton(-3).setEnabled(true);}});
+            },"nexus-author").start();
+        };
+        dialog.getButton(-1).setOnClickListener(v->run.accept(false));dialog.getButton(-3).setOnClickListener(v->run.accept(true));
+    }
+    private void evidenceDialog(){
+        LinearLayout panel=column();
+        label(panel,tr("Exact excerpts from verified local documents. Not a generative AI or factual verdict.","Extraits exacts de documents locaux vérifiés. Ni IA générative ni verdict factuel."),14,MUTED,false);
+        EditText query=field(panel,tr("Search terms","Termes de recherche"),"",200);
+        TextView output=label(panel,"",15,INK,false);output.setTextIsSelectable(true);
+        ScrollView scroll=new ScrollView(this);scroll.addView(panel);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(tr("Evidence assistant","Assistant de preuves")).setView(scroll).setPositiveButton(tr("Find evidence","Chercher les preuves"),null).setNegativeButton(tr("Close","Fermer"),null).create();
+        dialog.show();
+        dialog.getButton(-1).setOnClickListener(v->{
+            String q=query.getText().toString().trim();dialog.getButton(-1).setEnabled(false);output.setText(tr("Searching…","Recherche…"));
+            new Thread(()->{
+                String result;
+                try{
+                    org.json.JSONArray hits=new org.json.JSONArray(NativeCompute.library(getFilesDir(),"evidence","",q));StringBuilder text=new StringBuilder();
+                    for(int i=0;i<hits.length();i++){org.json.JSONObject h=hits.getJSONObject(i);text.append(h.getString("title")).append("\n").append(h.getString("excerpt")).append("\n").append(h.getString("id")).append(" · UTF-8 +").append(h.getInt("byte_offset")).append("\n\n");}
+                    result=hits.length()==0?tr("No local evidence","Aucune preuve locale correspondante"):text.toString();
+                }catch(Exception e){result=tr("Search rejected","Recherche refusée");}
+                final String display=result;runOnUiThread(()->{if(!isDestroyed()&&dialog.isShowing()){output.setText(display);dialog.getButton(-1).setEnabled(true);}});
+            },"nexus-evidence").start();
+        });
     }
     private void openCapsule(){
         LinearLayout panel=column();
@@ -322,12 +375,14 @@ public final class OfflineActivity extends Activity {
             },"nexus-signed-search").start();
         };
         button(panel,tr("Search text and titles","Rechercher textes et titres"),()->{if(search.isEnabled())refresh.run();});
+        button(panel,tr("Create signed knowledge","Créer une connaissance signée"),()->authorDialog(""));
+        button(panel,tr("Evidence assistant","Assistant de preuves"),this::evidenceDialog);
         refresh.run();
     }
     private void updateDialog(){
         LinearLayout panel=column();
         String version;
-        try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){version="0.91.0";}
+        try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){version="0.93.0";}
         final String current=version;
         label(panel,tr("Installed version: ","Version installée : ")+current,16,INK,true);
         label(panel,tr("Verify a signed release manifest with a fingerprint obtained independently. This does not verify or install the APK.","Vérifiez un manifeste signé avec une empreinte obtenue indépendamment. Cela ne vérifie ni n’installe l’APK."),14,MUTED,false);

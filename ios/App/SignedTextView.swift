@@ -41,6 +41,8 @@ struct SignedTextView: View {
     var body: some View {
         Form {
             Section {
+                NavigationLink("Créer une connaissance signée") { AuthorView() }.disabled(busy)
+                NavigationLink("Assistant de preuves") { EvidenceView() }.disabled(busy)
                 NavigationLink("Sauvegarde protégée") { EncryptedBackupView() }.disabled(busy)
                 NavigationLink("Recevoir un lot directement") { DirectReceiveView() }.disabled(busy)
                 Button("Importer un texte ou un lot signé") { importing = true }.disabled(busy)
@@ -63,6 +65,7 @@ struct SignedTextView: View {
                     Text(document.text).textSelection(.enabled)
                     Text("Auteur : " + document.author).font(.footnote).textSelection(.enabled)
                     Text(document.id).font(.caption).textSelection(.enabled)
+                    NavigationLink("Créer une révision enfant") { AuthorView(parent:document.id) }.disabled(busy)
                     Button("Vérifier l’historique local") {
                         do { let report=try JSONSerialization.jsonObject(with:Self.request("ancestry",id:document.id)) as? [String:Any];message="\(report?["verified_revisions"] as? Int ?? 0) révisions vérifiées · \((report?["missing_parents"] as? [String])?.count ?? 0) ancêtres absents" }
                         catch { message="Vérification de l’historique échouée." }

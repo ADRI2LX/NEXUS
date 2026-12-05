@@ -9,7 +9,7 @@ struct UpdateView: View {
     @State private var message = ""
     @State private var selecting = false
     @State private var busy = false
-    private var current: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.91.0" }
+    private var current: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.93.0" }
     var body: some View {
         Form {
             Section("Version installée") { Text(current); Link("Versions officielles (Internet)", destination: URL(string: "https://github.com/ADRI2LX/NEXUS/releases")!) }
