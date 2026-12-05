@@ -309,7 +309,7 @@ def view(session,csrf,request=None,result=None):
             if offset+20<result["total"]:body+=button(csrf,"browse","Next page",offset=offset+20)
         body+='</section>'
     elif action=="compare_field":
-        verdict={"literal_agreement":"Literal values agree","potential_discrepancy":"Potential discrepancy: literal values differ","inconclusive":"Inconclusive: unique values unavailable","context_mismatch":"Not comparable: declared contexts differ","context_unavailable":"Inconclusive: declared context unavailable","numeric_agreement":"Exact normalized values agree","numeric_discrepancy":"Potential discrepancy: normalized values differ","incompatible_dimensions":"Not comparable: incompatible measurement dimensions"}
+        verdict={"literal_agreement":"Literal values agree","potential_discrepancy":"Potential discrepancy: literal values differ","inconclusive":"Inconclusive: unique values unavailable","context_mismatch":"Not comparable: declared contexts differ","context_unavailable":"Inconclusive: declared context unavailable","numeric_agreement":"Exact normalized values agree","numeric_discrepancy":"Potential discrepancy: normalized values differ","incompatible_dimensions":"Not comparable: incompatible measurement dimensions","temporal_agreement":"Exact calendar intervals agree","temporal_overlap":"Calendar intervals overlap but differ","temporal_disjoint":"Calendar intervals are disjoint"}
         body+='<section class="panel"><h2>Structured claim review</h2><p>Field: '+esc(result["field"])+'</p><h3>'+esc(verdict[result["verdict"]])+'</h3>'
         for key,title in (("before","Before"),("after","After")):
             evidence=result[key]
@@ -319,6 +319,9 @@ def view(session,csrf,request=None,result=None):
         measure=result.get("measurement")
         if measure is not None:
             body+='<h3>Exact normalized measurements</h3><p>Before: '+esc(measure["before_normalized"])+' '+esc(measure["before_unit"])+' ('+esc(measure["before_dimension"])+')</p><p>After: '+esc(measure["after_normalized"])+' '+esc(measure["after_unit"])+' ('+esc(measure["after_dimension"])+')</p>'
+        temporal=result.get("temporal")
+        if temporal is not None:
+            body+='<h3>Normalized calendar intervals (inclusive)</h3><p>Before: '+esc(temporal["before_start"])+' / '+esc(temporal["before_end"])+'</p><p>After: '+esc(temporal["after_start"])+' / '+esc(temporal["after_end"])+'</p>'
         context=result.get("context")
         if context is not None:
             body+='<h3>Declared context: '+esc(context["label"])+'</h3><p>Context status: '+esc(context["status"])+'</p>'
@@ -327,7 +330,7 @@ def view(session,csrf,request=None,result=None):
                 body+='<p>'+title+' · '+esc(evidence["status"])+'</p>'
                 if evidence["line"] is not None:body+='<p>Line '+esc(evidence["line"])+'</p><pre>'+esc(evidence["excerpt"])+'</pre>'
         else:body+='<p>No context label supplied; comparability has not been checked.</p>'
-        body+='<div class="notice">Literal fields and supported exact measurements only. Even matching declared context does not establish semantic equivalence. Check entity, date and measurement unit before judging a contradiction. Neither value is established as true.</div></section>'
+        body+='<div class="notice">Literal fields, supported exact measurements and explicit ISO calendar intervals only. Even matching declared context does not establish semantic equivalence. Check entity, date and measurement unit before judging a contradiction. Neither value is established as true.</div></section>'
     elif action=="compare":
         body+='<section class="panel"><h2>Authenticated revision comparison</h2><p>Before: '+esc(result["before_title"])+' · After: '+esc(result["after_title"])+'</p>'
         body+=button(csrf,"read","Read before",id=result["before_id"])+button(csrf,"read","Read after",id=result["after_id"])

@@ -279,6 +279,7 @@ pub struct FieldComparison{
     pub after:FieldEvidence,
     pub context:Option<ContextEvidence>,
     pub measurement:Option<MeasurementComparison>,
+    pub temporal:Option<TemporalComparison>,
     pub verdict:&'static str,
     pub factual_truth_verified:bool,
     pub semantic_contradiction_assessed:bool,
@@ -351,6 +352,70 @@ fn compare_measurements(before:&FieldEvidence,after:&FieldEvidence)->Option<Meas
     Some(MeasurementComparison{status,before_dimension:a.dimension,after_dimension:b.dimension,
         before_normalized:display_measurement(a.scaled),after_normalized:display_measurement(b.scaled),
         before_unit:a.unit,after_unit:b.unit})
+}
+/// Gregorian calendar days, encoded as YYYYMMDD for exact ordering.
+/// Closed intervals are inclusive at both endpoints.
+#[derive(Clone,Copy,PartialEq,Eq)]
+struct DateRange{start:u32,end:u32}
+#[derive(Serialize)]
+pub struct TemporalComparison{
+    pub status:&'static str,
+    pub before_start:String,pub before_end:String,
+    pub after_start:String,pub after_end:String,
+}
+fn calendar_day(value:&str)->Option<u32>{
+    let b=value.as_bytes();
+    if b.len()!=10||b[4]!=b'-'||b[7]!=b'-'||
+        !b.iter().enumerate().all(|(i,c)|i==4||i==7||c.is_ascii_digit()){return None;}
+    let y=value[0..4].parse::<u32>().ok()?;
+    let m=value[5..7].parse::<u32>().ok()?;
+    let d=value[8..10].parse::<u32>().ok()?;
+    if y==0{return None;}
+    let max=match m{
+        1|3|5|7|8|10|12=>31,
+        4|6|9|11=>30,
+        2 if y%4==0&&(y%100!=0||y%400==0)=>29,
+        2=>28,
+        _=>return None,
+    };
+    if d==0||d>max{return None;}
+    Some(y*10000+m*100+d)
+}
+fn date_range(value:&str)->Option<DateRange>{
+    let (start,end)=if let Some((a,b))=value.split_once('/') {
+        (calendar_day(a)?,calendar_day(b)?)
+    }else{
+        let day=calendar_day(value)?;(day,day)
+    };
+    if start>end{return None;}
+    Some(DateRange{start,end})
+}
+fn display_day(day:u32)->String{
+    format!("{:04}-{:02}-{:02}",day/10000,(day/100)%100,day%100)
+}
+fn compare_ranges(a:DateRange,b:DateRange)->TemporalComparison{
+    let status=if a==b{"temporal_agreement"}
+        else if a.end<b.start||b.end<a.start{"temporal_disjoint"}
+        else{"temporal_overlap"};
+    TemporalComparison{status,before_start:display_day(a.start),before_end:display_day(a.end),
+        after_start:display_day(b.start),after_end:display_day(b.end)}
+}
+fn compare_temporal(before:&FieldEvidence,after:&FieldEvidence)->Option<TemporalComparison>{
+    Some(compare_ranges(date_range(before.value.as_deref()?)?,date_range(after.value.as_deref()?)?))
+}
+fn context_value_status(before:&FieldEvidence,after:&FieldEvidence)->&'static str{
+    match (&before.value,&after.value){
+        (Some(a),Some(b)) if a==b=>"matching",
+        (Some(a),Some(b))=>{
+            // A single day and an explicit one-day interval are equivalent.
+            // Merely overlapping date ranges are not equivalent contexts.
+            match (date_range(a),date_range(b)){
+                (Some(x),Some(y)) if x==y=>"matching",
+                _=>"different",
+            }
+        },
+        _=>"unavailable",
+    }
 }
 fn field_label_valid(label:&str)->bool{
     !label.is_empty()&&label.len()<=256&&label.trim()==label&&!label.contains(':')&&!label.chars().any(char::is_control)
@@ -531,11 +596,7 @@ impl ReadSession{
         let (before,bc)=inspect(before)?;let (after,ac)=inspect(after)?;
         let context=match (context_label,bc,ac){
             (Some(label),Some(before),Some(after))=>{
-                let status=match (&before.value,&after.value){
-                    (Some(a),Some(b)) if a==b=>"matching",
-                    (Some(_),Some(_))=>"different",
-                    _=>"unavailable",
-                };
+                let status=context_value_status(&before,&after);
                 Some(ContextEvidence{label:label.into(),before,after,status})
             },
             (None,None,None)=>None,
@@ -547,7 +608,11 @@ impl ReadSession{
             compare_measurements(&before,&after)
         }else{None};
         if let Some(result)=&measurement{verdict=result.status;}
-        Ok(FieldComparison{field:label.into(),before,after,context,measurement,verdict,factual_truth_verified:false,semantic_contradiction_assessed:false})
+        let temporal=if matches!(verdict,"literal_agreement"|"potential_discrepancy"){
+            compare_temporal(&before,&after)
+        }else{None};
+        if let Some(result)=&temporal{verdict=result.status;}
+        Ok(FieldComparison{field:label.into(),before,after,context,measurement,temporal,verdict,factual_truth_verified:false,semantic_contradiction_assessed:false})
     }
     pub fn search(&self,query:&str,limit:usize)->io::Result<Vec<crate::search::Hit>>{
         if limit==0||limit>100{return Err(invalid("invalid search limit"));}
@@ -1603,9 +1668,9 @@ mod private_truth_tests{
         let a=add("Échantillon : 24 élèves.",vec![]);
         let b=add("Échantillon : 42 élèves.",vec![a.clone()]);
         let c=add("Third",vec![a.clone(),b.clone()]);
-        let scoped_a=add("Count: 24\nStudy: cohort A\nDistance: 1 km",vec![]);
-        let scoped_b=add("Count: 42\nStudy: cohort A\nDistance: 1000 m",vec![scoped_a.clone()]);
-        let scoped_c=add("Count: 42\nStudy: cohort B\nDistance: 1000 m",vec![scoped_a.clone()]);
+        let scoped_a=add("Count: 24\nStudy: cohort A\nDistance: 1 km\nDate: 2026-01-01",vec![]);
+        let scoped_b=add("Count: 42\nStudy: cohort A\nDistance: 1000 m\nDate: 2026-01-01/2026-01-01",vec![scoped_a.clone()]);
+        let scoped_c=add("Count: 42\nStudy: cohort B\nDistance: 1000 m\nDate: 2026-01-02",vec![scoped_a.clone()]);
         let path=tmp.path().join("private.nxl");
         let password=b"fixture private truth password";
         create(&root,&path,password).unwrap();
@@ -1643,7 +1708,7 @@ mod private_truth_tests{
         let mismatched=session.compare_field_scoped(&scoped_a,&scoped_c,"Count",Some("Study")).unwrap();
         assert_eq!(mismatched.verdict,"context_mismatch");
         assert_eq!(mismatched.context.unwrap().after.value.as_deref(),Some("cohort B"));
-        assert_eq!(session.compare_field_scoped(&scoped_a,&scoped_b,"Count",Some("Date")).unwrap().verdict,"context_unavailable");
+        assert_eq!(session.compare_field_scoped(&scoped_a,&scoped_b,"Count",Some("Missing")).unwrap().verdict,"context_unavailable");
         assert_eq!(session.compare_field_scoped(&scoped_a,&scoped_a,"Count",Some("Study")).unwrap().verdict,"numeric_agreement");
         assert!(session.compare_field_scoped(&scoped_a,&scoped_b,"Count",Some("Count")).is_err());
         let units=session.compare_field_scoped(&scoped_a,&scoped_b,"Distance",Some("Study")).unwrap();
@@ -1651,6 +1716,13 @@ mod private_truth_tests{
         assert_eq!(units.measurement.unwrap().before_normalized,"1000");
         let gated=session.compare_field_scoped(&scoped_a,&scoped_c,"Distance",Some("Study")).unwrap();
         assert_eq!(gated.verdict,"context_mismatch");assert!(gated.measurement.is_none());
+        let dates=session.compare_field_scoped(&scoped_a,&scoped_b,"Date",Some("Study")).unwrap();
+        assert_eq!(dates.verdict,"temporal_agreement");
+        assert_eq!(dates.temporal.unwrap().before_start,"2026-01-01");
+        assert_eq!(session.compare_field_scoped(&scoped_a,&scoped_b,"Count",Some("Date")).unwrap().verdict,"numeric_discrepancy");
+        assert_eq!(session.compare_field_scoped(&scoped_a,&scoped_c,"Count",Some("Date")).unwrap().verdict,"context_mismatch");
+        assert_eq!(session.compare_field(&scoped_a,&scoped_c,"Date").unwrap().verdict,"temporal_disjoint");
+        assert!(session.compare_field_scoped(&scoped_a,&scoped_c,"Date",Some("Study")).unwrap().temporal.is_none());
     }
 
     #[test]
@@ -1706,5 +1778,18 @@ mod private_truth_tests{
         let a=field_evidence("a","author".into(),Some("Q: 1 m"),"Q");
         let b=field_evidence("b","author".into(),Some("Q: 1 g"),"Q");
         assert_eq!(compare_measurements(&a,&b).unwrap().status,"incompatible_dimensions");
+    }
+
+    #[test]
+    fn calendar_ranges_strict_and_inclusive(){
+        for valid in ["0001-01-01","2000-02-29","2024-02-29","9999-12-31"]{assert!(calendar_day(valid).is_some());}
+        for invalid in ["0000-01-01","1900-02-29","2026-02-29","2026-04-31","2026-13-01","2026-01-00","2026-1-01","01/02/2026","2026-01-01T00:00:00Z","２０２６-01-01"]{assert!(calendar_day(invalid).is_none(),"{invalid}");}
+        assert!(date_range("2026-01-02/2026-01-01").is_none());
+        assert!(date_range("2026-01-01/2026-01-02/2026-01-03").is_none());
+        let a=date_range("2026-01-01/2026-01-10").unwrap();
+        assert_eq!(compare_ranges(a,date_range("2026-01-10").unwrap()).status,"temporal_overlap");
+        assert_eq!(compare_ranges(a,date_range("2026-01-11").unwrap()).status,"temporal_disjoint");
+        assert_eq!(compare_ranges(a,date_range("2026-01-01/2026-01-10").unwrap()).status,"temporal_agreement");
+        assert_eq!(compare_ranges(date_range("2026-01-01").unwrap(),date_range("2026-01-01/2026-01-01").unwrap()).status,"temporal_agreement");
     }
 }
