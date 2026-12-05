@@ -33,6 +33,7 @@ fn library_json(input:&[u8])->Option<Vec<u8>>{
             let id=nexus_knowledge::author::publish(&store,&base.join("author-key.enc"),r["client_pin"].as_str()?.as_bytes(),p["title"].as_str()?,p["text"].as_str()?,p["parent"].as_str().filter(|s|!s.is_empty())).ok()?;
             serde_json::json!({"id":id})
         },
+        "learn-evaluate"=>serde_json::to_value(nexus_knowledge::learning::evaluate(&store,r["capsule"].as_str()?.as_bytes()).ok()?).ok()?,
         "evidence"=>serde_json::to_value(store.evidence(r["capsule"].as_str()?).ok()?).ok()?,
         "search"=>serde_json::to_value(store.search(r["capsule"].as_str()?).ok()?).ok()?,
         "ancestry"=>serde_json::to_value(store.ancestry(r["id"].as_str()?).ok()?).ok()?,

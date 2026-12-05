@@ -48,6 +48,12 @@ fn release_manifest(path:&str)->io::Result<Vec<u8>>{
 fn main()->io::Result<()>{
     let args:Vec<String>=env::args().collect();
     match args.as_slice(){
+        [_,cmd,bundle,plan] if cmd=="evaluate-text-learning"=>{
+            let mut data=Vec::new();fs::File::open(bundle)?.take(nexus::knowledge::bundle::MAX_BUNDLE as u64+1).read_to_end(&mut data)?;
+            let dir=tempfile::tempdir()?;let store=nexus::knowledge::store::Store::open(dir.path())?;store.import_bundle(&data)?;
+            let mut input=Vec::new();fs::File::open(plan)?.take(65537).read_to_end(&mut input)?;
+            json(&nexus::knowledge::learning::evaluate(&store,&input)?)?;
+        },
         [_,cmd,expression] if cmd=="scientific"=>println!("{}",nexus_compute::science::evaluate(expression)?),
         [_,cmd,file,profile,pin] if cmd=="serve-profile-bundle"||cmd=="serve-confirmed-bundle"=>{
             let mut data=Vec::new();fs::File::open(file)?.take(nexus::knowledge::bundle::MAX_BUNDLE as u64+1).read_to_end(&mut data)?;

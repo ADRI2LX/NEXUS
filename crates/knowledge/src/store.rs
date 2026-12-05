@@ -15,7 +15,7 @@ pub struct Match{pub id:String,pub title:String,pub author:String,pub score:usiz
 pub struct Evidence{pub id:String,pub title:String,pub author:String,pub excerpt:String,pub byte_offset:usize,pub matched_terms:usize}
 #[derive(Serialize)]
 pub struct Ancestry{pub id:String,pub verified_revisions:usize,pub missing_parents:Vec<String>,pub ancestry_complete:bool}
-fn tokens(s:&str)->BTreeSet<String>{
+pub(crate) fn tokens(s:&str)->BTreeSet<String>{
     let normalized:String=s.nfkd().filter(|c|!is_combining_mark(*c)).flat_map(char::to_lowercase).collect();
     normalized.split(|c:char|!c.is_alphanumeric()).filter(|s|!s.is_empty()).map(str::to_owned).collect()
 }

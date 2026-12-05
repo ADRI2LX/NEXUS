@@ -5,6 +5,7 @@ pub mod bundle;
 pub mod transfer;
 pub mod backup;
 pub mod author;
+pub mod learning;
 use ed25519_dalek::{SigningKey, VerifyingKey, Signature, Signer};
 use serde::{Serialize, Deserialize};
 
