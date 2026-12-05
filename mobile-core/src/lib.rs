@@ -14,6 +14,33 @@ pub unsafe extern "C" fn nexus_compute_evaluate(input:*const u8,len:usize,output
     match result{Ok(Some(v))=>{unsafe{output.write(v)};0},Ok(None)=>1,Err(_)=>2}
 }
 const MAX_SCAN_OUTPUT:usize=32768;
+const LIBRARY_IO:usize=2*1024*1024;
+fn library_json(input:&[u8])->Option<Vec<u8>>{
+    if input.len()>LIBRARY_IO{return None;}
+    let r:serde_json::Value=serde_json::from_slice(input).ok()?;
+    let base=std::path::Path::new(r["root"].as_str()?);
+    if !base.is_absolute(){return None;}
+    let store=nexus_knowledge::store::Store::open(&base.join("signed-library")).ok()?;
+    store.migrate(&base.join("signed-text.json")).ok()?;
+    let result=match r["action"].as_str()?{
+        "list"=>serde_json::to_value(store.list().ok()?).ok()?,
+        "read"=>serde_json::to_value(store.read(r["id"].as_str()?).ok()?).ok()?,
+        "import"=>serde_json::json!({"id":store.import(r["capsule"].as_str()?.as_bytes()).ok()?}),
+        _=>return None
+    };
+    let data=serde_json::to_vec(&result).ok()?;
+    (data.len()<=LIBRARY_IO).then_some(data)
+}
+/// # Safety
+/// Input and output buffers must be valid and disjoint. Trusted native caller supplies private root.
+#[no_mangle]
+pub unsafe extern "C" fn nexus_signed_library(input:*const u8,len:usize,output:*mut u8,capacity:usize)->i32{
+    if input.is_null()||output.is_null()||len==0||len>LIBRARY_IO||capacity>LIBRARY_IO{return -1;}
+    match std::panic::catch_unwind(||library_json(unsafe{std::slice::from_raw_parts(input,len)})){
+        Ok(Some(data)) if data.len()<=capacity=>{unsafe{std::ptr::copy_nonoverlapping(data.as_ptr(),output,data.len())};data.len() as i32},
+        _=>-1
+    }
+}
 fn update_json(input:&[u8])->Option<Vec<u8>>{
     if input.len()>32768{return None;}
     let r:serde_json::Value=serde_json::from_slice(input).ok()?;
@@ -71,6 +98,15 @@ pub unsafe extern "C" fn nexus_discover_peers(input:*const u8,len:usize,output:*
 mod android{
     use super::*;
     use jni::{JNIEnv,objects::{JClass,JByteArray},sys::{jlongArray,jbyteArray}};
+    #[no_mangle]
+    pub extern "system" fn Java_org_nexus_local_NativeCompute_libraryNative(env:JNIEnv,_class:JClass,bytes:JByteArray)->jbyteArray{
+        let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||{
+            let len=env.get_array_length(&bytes).ok()? as usize;
+            if len==0||len>LIBRARY_IO{return None;}
+            library_json(&env.convert_byte_array(&bytes).ok()?)
+        })).ok().flatten();
+        result.and_then(|data|env.byte_array_from_slice(&data).ok()).map(|a|a.into_raw()).unwrap_or(std::ptr::null_mut())
+    }
     #[no_mangle]
     pub extern "system" fn Java_org_nexus_local_NativeCompute_updateNative(env:JNIEnv,_class:JClass,bytes:JByteArray)->jbyteArray{
         let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||{
