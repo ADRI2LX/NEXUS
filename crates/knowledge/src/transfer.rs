@@ -1,7 +1,7 @@
 //! Explicit one-shot TLS batch transfer. No automatic discovery trust.
 use crate::{bundle::{Bundle,MAX_BUNDLE},valid_id};
 use rustls::{ClientConfig,ClientConnection,ServerConfig,ServerConnection,RootCertStore,StreamOwned,server::WebPkiClientVerifier,pki_types::{CertificateDer,PrivateKeyDer,ServerName}};
-use std::{io::{self,Read,Write},net::{SocketAddr,SocketAddrV4,TcpListener,TcpStream},sync::Arc,time::Duration};
+use std::{io::{self,Read,Write},net::{SocketAddr,SocketAddrV4,TcpListener,TcpStream},sync::Arc,time::{Duration,Instant}};
 use serde::Deserialize;
 const MAGIC:&[u8;8]=b"NEXBND01";
 pub const MAX_PROFILE:usize=65536;
@@ -22,9 +22,21 @@ fn roots(pem:&str)->io::Result<RootCertStore>{
 fn local(addr:SocketAddr)->bool{
     match addr{SocketAddr::V4(a)=>a.port()!=0&&(a.ip().is_private()||a.ip().is_loopback()||a.ip().is_link_local()),_=>false}
 }
-fn configure(s:&TcpStream)->io::Result<()>{
-    s.set_read_timeout(Some(Duration::from_secs(10)))?;
-    s.set_write_timeout(Some(Duration::from_secs(10)))
+struct Deadline{socket:TcpStream,end:Instant}
+impl Deadline{
+    fn new(socket:TcpStream)->Self{Self{socket,end:Instant::now()+Duration::from_secs(30)}}
+    fn remaining(&self)->io::Result<Duration>{
+        let d=self.end.saturating_duration_since(Instant::now());
+        if d.is_zero(){return Err(io::Error::new(io::ErrorKind::TimedOut,"transfer deadline"));}
+        Ok(d.min(Duration::from_secs(10)))
+    }
+}
+impl Read for Deadline{
+    fn read(&mut self,b:&mut [u8])->io::Result<usize>{self.socket.set_read_timeout(Some(self.remaining()?))?;self.socket.read(b)}
+}
+impl Write for Deadline{
+    fn write(&mut self,b:&[u8])->io::Result<usize>{self.socket.set_write_timeout(Some(self.remaining()?))?;self.socket.write(b)}
+    fn flush(&mut self)->io::Result<()>{self.socket.set_write_timeout(Some(self.remaining()?))?;self.socket.flush()}
 }
 fn pin_matches(chain:Option<&[CertificateDer<'_>]>,pin:&str)->bool{
     valid_id(pin)&&chain.and_then(|v|v.first()).is_some_and(|c|blake3::hash(c.as_ref()).to_hex().as_str()==pin)
@@ -49,7 +61,7 @@ pub fn receive(profile:&Profile,server_pin:&str)->io::Result<Vec<u8>>{
     let addr=profile.endpoint()?;
     let name=ServerName::try_from(profile.hostname.clone()).map_err(error)?;
     let config=Arc::new(ClientConfig::builder().with_root_certificates(roots(&profile.ca_pem)?).with_client_auth_cert(certs(&profile.client_cert_pem)?,key(&profile.client_key_pem)?).map_err(error)?);
-    let mut socket=TcpStream::connect_timeout(&addr,Duration::from_secs(10))?;configure(&socket)?;
+    let mut socket=Deadline::new(TcpStream::connect_timeout(&addr,Duration::from_secs(10))?);
     let mut conn=ClientConnection::new(config,name).map_err(error)?;
     while conn.is_handshaking(){conn.complete_io(&mut socket)?;}
     if !pin_matches(conn.peer_certificates(),server_pin){return Err(invalid("server certificate pin mismatch"));}
@@ -69,9 +81,20 @@ pub fn serve_one(listener:TcpListener,data:&[u8],ca:&str,cert:&str,private_key:&
     if !valid_id(client_pin)||!local(listener.local_addr()?){return Err(invalid("explicit private IPv4 bind and client pin required"));}
     let verifier=WebPkiClientVerifier::builder(Arc::new(roots(ca)?)).build().map_err(error)?;
     let config=Arc::new(ServerConfig::builder().with_client_cert_verifier(verifier).with_single_cert(certs(cert)?,key(private_key)?).map_err(error)?);
-    let (mut socket,addr)=listener.accept()?;
+    listener.set_nonblocking(true)?;
+    eprintln!("Ready for one approved connection");
+    let end=Instant::now()+Duration::from_secs(120);
+    let (socket,addr)=loop{
+        if Instant::now()>=end{return Err(io::Error::new(io::ErrorKind::TimedOut,"no client connected"));}
+        match listener.accept(){
+            Ok(pair)=>break pair,
+            Err(e) if e.kind()==io::ErrorKind::WouldBlock=>std::thread::sleep(Duration::from_millis(50)),
+            Err(e)=>return Err(e)
+        }
+    };
     if !local(addr){return Err(invalid("non-local client"));}
-    configure(&socket)?;
+    socket.set_nonblocking(false)?;
+    let mut socket=Deadline::new(socket);
     let mut conn=ServerConnection::new(config).map_err(error)?;
     while conn.is_handshaking(){conn.complete_io(&mut socket)?;}
     if !pin_matches(conn.peer_certificates(),client_pin){return Err(invalid("client certificate pin mismatch"));}

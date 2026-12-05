@@ -345,3 +345,5 @@ Batch regression tests use real signed parent/child history, exclude an unrelate
 
 ## v0.84: native direct signed batch reception
 Android/iOS offer explicit local reception via a private TLS profile, independently verified server pin and foreground confirmation. The receiver imports verified signed capsules without replacing existing documents; networking runs off the UI thread. A desktop server serves exactly one selected batch to an approved client certificate. No automatic pairing or mobile sending; manual certificate provisioning and physical-device testing remain required. See docs/mobile-exchange.md. Version 0.84.0 on all platforms; update checking retained.
+
+The direct transfer protocol now bounds connection acceptance (120 s) and TLS/session I/O (30 s), and has integration regressions for wrong pins, wrong hostname, successful signed exchange and truncated response. The server does not remain running after the one-shot session.

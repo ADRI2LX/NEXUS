@@ -254,6 +254,61 @@ def main(binary):
                 server.terminate()
                 try:server.wait(timeout=5)
                 except subprocess.TimeoutExpired:server.kill();server.wait()
+        # One-shot mobile-compatible transfer, real mutual TLS, independently pinned leaves.
+        run("export-text-bundle","library","selected-batch.json",selected)
+        def fresh_address():
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1",0))
+                return f"127.0.0.1:{sock.getsockname()[1]}"
+        def write_profile(address,hostname="localhost"):
+            (root/"transfer-profile.json").write_text(json.dumps({
+                "endpoint":address,"hostname":hostname,
+                "ca_pem":(root/"ca.pem").read_text(),
+                "client_cert_pem":(root/"client.pem").read_text(),
+                "client_key_pem":(root/"client.key").read_text()
+            }),encoding="utf-8")
+        def transfer(name,server_pin,allowed_pin,hostname="localhost",expected=True):
+            address=fresh_address()
+            write_profile(address,hostname)
+            out=name+".json"
+            with subprocess.Popen([binary,"serve-text-bundle","selected-batch.json",address,"ca.pem","server.pem","server.key",allowed_pin],cwd=root,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True) as server:
+                try:
+                    assert server.stderr.readline().strip()=="Ready for one approved connection"
+                    received=run("receive-text-bundle","transfer-profile.json",server_pin,out,check=False)
+                    code=server.wait(timeout=15)
+                    if expected:
+                        assert received.returncode==0,received.stderr
+                        assert code==0 and (root/out).read_bytes()==(root/"selected-batch.json").read_bytes()
+                        assert json.loads(received.stdout)["ancestry_complete"]
+                    else:
+                        assert received.returncode!=0 and not (root/out).exists()
+                finally:
+                    if server.poll() is None:server.kill();server.wait()
+        transfer("direct-ok",pin,client_pin)
+        transfer("direct-wrong-server","0"*64,client_pin,expected=False)
+        transfer("direct-wrong-client",pin,"0"*64,expected=False)
+        transfer("direct-wrong-name",pin,client_pin,"wrong.invalid",False)
+        assert "Imported 2 revisions" in run("import-text-bundle","direct-library","direct-ok.json").stdout
+        assert run("read-document","direct-library",private,check=False).returncode!=0
+        # A TLS-authenticated but truncated response must not be saved.
+        errors.clear()
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1",0));listener.listen(1);listener.settimeout(10)
+            write_profile(f"127.0.0.1:{listener.getsockname()[1]}")
+            def broken_bundle():
+                try:
+                    raw,_=listener.accept()
+                    with raw:
+                        raw.settimeout(10)
+                        with context.wrap_socket(raw,server_side=True) as peer:
+                            assert exact(peer,8)==b"NEXBND01"
+                            peer.sendall(struct.pack(">I",100)+b"partial")
+                except Exception as e:errors.append(e)
+            worker=threading.Thread(target=broken_bundle,daemon=True);worker.start()
+            assert run("receive-text-bundle","transfer-profile.json",pin,"direct-truncated.json",check=False).returncode!=0
+            worker.join(timeout=12)
+            assert not worker.is_alive() and not errors,errors
+            assert not (root/"direct-truncated.json").exists()
     print("TLS smoke test passed")
 if __name__=="__main__":
     main(sys.argv[1])
