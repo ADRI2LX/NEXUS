@@ -259,3 +259,5 @@ The new local SQLite workspace stores named projects and unsigned editable docum
 
 ## v0.60: project IDE on web and desktop
 Enable the optional unsigned workspace with --workspace-db PATH (outside the signed library) on the hub, start_local or desktop launcher. Projects supports creation, document search, editing with version conflict protection, a safe Markdown subset preview of saved content, archive/restore and review-before-sign publishing when --publish-key is also enabled. Forms enforce origin and CSRF checks. No arbitrary file browsing, code execution, automatic publishing or remote access. The database is unencrypted, and mobile native clients do not yet share it.
+
+The IDE preview is documented in [docs/ide.md](docs/ide.md). End-to-end HTTP tests cover the project editor, stale writes, archive/restore, escaping and explicit signed publication on Linux, Windows and macOS.
