@@ -12,10 +12,13 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.nexus.local.ios
-        MARKETING_VERSION: "0.55.0"
-        CURRENT_PROJECT_VERSION: "55"
+        MARKETING_VERSION: "0.57.0"
+        CURRENT_PROJECT_VERSION: "57"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Nexus
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         SWIFT_VERSION: "5.0"
+        SWIFT_OBJC_BRIDGING_HEADER: App/NexusBridge.h
+        LIBRARY_SEARCH_PATHS: "$(SRCROOT)/native"
+        OTHER_LDFLAGS: "-lnexus_mobile_core"
         TARGETED_DEVICE_FAMILY: "1,2"

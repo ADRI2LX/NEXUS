@@ -247,3 +247,6 @@ A common multilingual mobile draft fixture is checked by Rust, Android and Swift
 
 ## v0.56: portable bundle durability fix
 Windows CI exposed a bad file descriptor while flushing a ZIP opened read-only. The exporter now opens the completed temporary archive with write access before fsync. No-clobber publication remains enforced using a hard link on supported filesystems (e.g. NTFS); unsupported filesystems fail safely. The integration test also verifies that a second export cannot overwrite an existing archive.
+
+## v0.57: first embedded Rust kernel across platforms
+The bounded i64 reverse Polish arithmetic verifier now lives in crates/compute and is shared by the Rust CLI, web/desktop and a narrow native mobile ABI. Android builds Rust JNI libraries for ARM64 and x86_64 and exposes a native offline laboratory. iOS links the same kernel into its simulator app and exposes the corresponding SwiftUI laboratory. No Termux or server is needed for this specific calculation. The build workflows verify packaging/linking; native execution on physical devices remains unverified. This is only the arithmetic kernel, not yet the complete signed storage/AI/network engine. Android manual source builds require the NDK/Rust native build step; iOS requires the simulator static library before XcodeGen builds.

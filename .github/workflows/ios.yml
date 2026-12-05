@@ -3,6 +3,8 @@ on:
   push:
     paths:
       - 'ios/**'
+      - 'mobile-core/**'
+      - 'crates/compute/**'
       - 'examples/mobile-drafts.json'
       - '.github/workflows/ios.yml'
   workflow_dispatch:
@@ -16,8 +18,17 @@ jobs:
       - uses: actions/checkout@v4
       - run: swift test --package-path ios
       - run: brew install xcodegen
+      - name: Build embedded Rust for iOS simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$(uname -m)" = "arm64" ]; then target=aarch64-apple-ios-sim; else target=x86_64-apple-ios; fi
+          rustup target add "$target"
+          cargo rustc --manifest-path mobile-core/Cargo.toml --release --target "$target" --lib --crate-type staticlib
+          mkdir -p ios/native
+          cp "mobile-core/target/$target/release/libnexus_mobile_core.a" ios/native/
       - run: cd ios && xcodegen generate
-      - run: xcodebuild -project ios/Nexus.xcodeproj -scheme Nexus -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath ios/build CODE_SIGNING_ALLOWED=NO build
+      - run: xcodebuild -project ios/Nexus.xcodeproj -scheme Nexus -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath ios/build ARCHS=$(uname -m) ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build
       - uses: actions/upload-artifact@v4
         with:
           name: nexus-ios-simulator

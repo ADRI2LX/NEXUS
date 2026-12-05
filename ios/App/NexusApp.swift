@@ -60,6 +60,7 @@ struct LibraryScreen: View {
                         }
                     } else { Button("Réessayer", action: load) }
                 }
+                Section("Outils hors ligne") { NavigationLink("Laboratoire arithmétique") { ComputeView() } }
                 Section("Bibliothèque") {
                     Toggle("Tri alphabétique", isOn: $alphabetical)
                     Button("Sauvegarder en JSON") { exportWarning = true }.disabled(library == nil)

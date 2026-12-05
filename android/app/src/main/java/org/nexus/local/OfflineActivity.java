@@ -163,6 +163,22 @@ public final class OfflineActivity extends Activity {
                 }).show();
         }catch(Exception e){Toast.makeText(this,tr("Invalid or oversized backup","Sauvegarde invalide ou trop volumineuse"),Toast.LENGTH_LONG).show();}
     }
+    private void computeDialog(){
+        LinearLayout panel=column();
+        label(panel,tr("Enter a reverse Polish expression, e.g. 2 3 +","Notation polonaise inversée, ex. 2 3 +"),14,MUTED,false);
+        EditText expression=field(panel,tr("Expression","Expression"),"2 3 +",4096);
+        EditText expected=field(panel,tr("Expected integer","Entier attendu"),"5",21);
+        TextView result=label(panel,"",16,INK,true);
+        button(panel,tr("Verify locally","Vérifier hors ligne"),()->{
+            try{
+                long wanted=Long.parseLong(expected.getText().toString().trim());
+                long actual=NativeCompute.evaluate(expression.getText().toString());
+                result.setText(actual+ (actual==wanted?tr(" · matches"," · résultat conforme"):tr(" · differs"," · résultat différent")));
+            }catch(IllegalArgumentException e){result.setText(tr("Invalid integer expression or expected value","Expression ou résultat attendu invalide"));}
+            catch(IllegalStateException e){result.setText(tr("Native engine unavailable","Moteur natif indisponible"));}
+        });
+        new AlertDialog.Builder(this).setTitle(tr("NEXUS laboratory","Laboratoire NEXUS")).setView(panel).setPositiveButton(tr("Close","Fermer"),null).show();
+    }
     private void importText(){
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("text/plain").addCategory(Intent.CATEGORY_OPENABLE);
         startActivityForResult(i,IMPORT);
@@ -190,6 +206,8 @@ public final class OfflineActivity extends Activity {
         button(root,alphabetical?tr("Sort: title (A–Z)","Tri : titre (A–Z)"):tr("Sort: recently updated","Tri : modification récente"),()->{alphabetical=!alphabetical;pageOffset=0;lastQuery=query.getText().toString();home();});
         results=new LinearLayout(this);results.setOrientation(LinearLayout.VERTICAL);root.addView(results);
         refresh();
+        label(root,tr("Offline tools","Outils hors ligne"),18,INK,true);
+        button(root,tr("Arithmetic laboratory","Laboratoire arithmétique"),this::computeDialog);
         label(root,tr("Library care","Gestion de la bibliothèque"),18,INK,true);
         button(root,tr("Back up documents","Sauvegarder les documents"),this::backupPicker);
         button(root,tr("Restore a backup","Restaurer une sauvegarde"),()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),RESTORE));

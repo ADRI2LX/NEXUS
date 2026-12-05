@@ -1,6 +1,6 @@
 [package]
 name = "nexus"
-version = "0.56.0"
+version = "0.57.0"
 edition = "2021"
 license = "Apache-2.0"
 
@@ -21,3 +21,4 @@ chacha20poly1305 = "0.10"
 rpassword = "7"
 zeroize = "1"
 unicode-normalization = "0.1"
+nexus-compute = { path = "crates/compute" }
