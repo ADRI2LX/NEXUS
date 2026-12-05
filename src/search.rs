@@ -5,7 +5,7 @@ use std::{io,collections::BTreeSet};
 use unicode_normalization::{UnicodeNormalization,char::is_combining_mark};
 
 #[derive(Debug,Serialize)]
-pub struct Hit{pub id:String,pub title:String,pub score:usize,pub excerpt:String}
+pub struct Hit{pub id:String,pub title:String,pub score:usize,pub excerpt:String,pub excerpt_byte_offset:Option<usize>,pub author_fingerprint:String}
 fn normalize(text:&str)->String{
     text.nfd().filter(|c|!is_combining_mark(*c)).flat_map(char::to_lowercase).collect()
 }
@@ -25,13 +25,16 @@ fn query_terms(query:&str)->io::Result<BTreeSet<String>>{
 fn score(terms:&BTreeSet<String>,field:&BTreeSet<String>)->usize{
     terms.intersection(field).count()
 }
-fn excerpt(body:&str,terms:&BTreeSet<String>)->String{
+fn excerpt(body:&str,terms:&BTreeSet<String>)->(String,Option<usize>){
     let words:Vec<&str>=body.split_whitespace().collect();
+    if words.is_empty(){return (String::new(),None);}
     let position=words.iter().position(|word|score(terms,&tokens(word))>0).unwrap_or(0);
     let start=position.saturating_sub(8);
     let end=(position+35).min(words.len());
-    let preview:String=words[start..end].join(" ").chars().take(240).collect();
-    if start>0{format!("…{preview}")}else{preview}
+    // All slices originate from body; preserve original whitespace and UTF-8.
+    let a=words[start].as_ptr() as usize-body.as_ptr() as usize;
+    let b=words[end-1].as_ptr() as usize-body.as_ptr() as usize+words[end-1].len();
+    (body[a..b].chars().take(240).collect(),Some(a))
 }
 pub fn search(h:&History,query:&str,limit:usize)->io::Result<Vec<Hit>>{
     let terms=query_terms(query)?;
@@ -50,7 +53,8 @@ pub fn search(h:&History,query:&str,limit:usize)->io::Result<Vec<Hit>>{
         let coverage=terms.iter().filter(|t|title.contains(*t)||text.contains(*t)||sources.contains(*t)).count();
         let score=4*title_hits+2*text_hits+source_hits+3*coverage;
         if score>0{
-            hits.push(Hit{id,title:r.revision.title,score,excerpt:excerpt(&body,&terms)});
+            let (excerpt,excerpt_byte_offset)=excerpt(&body,&terms);
+            hits.push(Hit{id,title:r.revision.title,score,excerpt,excerpt_byte_offset,author_fingerprint:crate::identity::fingerprint(&r.author)});
         }
     }
     hits.sort_by(|a,b|b.score.cmp(&a.score).then(a.id.cmp(&b.id)));
@@ -63,6 +67,14 @@ mod tests{
     use crate::{put,knowledge::{Revision,SignedRevision}};
     use ed25519_dalek::SigningKey;
     #[test]
+    fn excerpt_preserves_original_whitespace_and_unicode(){
+        let body="Intro\n\tÉducation   et eau.";
+        let (quote,offset)=excerpt(body,&tokens("education"));
+        assert_eq!(quote,body);
+        assert_eq!(offset,Some(0));
+        assert_eq!(excerpt("   ",&tokens("water")),(String::new(),None));
+    }
+    #[test]
     fn finds_signed_text(){
         let t=tempfile::tempdir().unwrap();
         let h=History{objects:t.path().join("objects"),revisions:t.path().join("revisions")};
@@ -72,6 +84,8 @@ mod tests{
         let hits=search(&h,"What is education?",10).unwrap();
         assert_eq!(hits[0].id,id);
         assert!(hits[0].excerpt.contains("Éducation"));
+        let offset=hits[0].excerpt_byte_offset.unwrap();
+        assert_eq!(&body[offset..offset+hits[0].excerpt.len()],hits[0].excerpt);
         assert!(search(&h,"water",10).is_ok());
         assert!(search(&h,"cat",10).unwrap().is_empty());
         assert!(search(&h,"unknown",10).unwrap().is_empty());

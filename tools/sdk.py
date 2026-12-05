@@ -21,5 +21,6 @@ class Client:
     def search(self,query,mode="lexical"):return self._get("search",q=query,mode=mode)
     def document(self,revision):return self._get("document",id=revision)
     def provenance(self,revision):return self._get("provenance",id=revision)
+    def quote(self,revision,quote):return self._get("quote",id=revision,quote=quote)
     def experiment(self,revision):return self._get("experiment",id=revision)
     def audit(self):return self._get("audit")

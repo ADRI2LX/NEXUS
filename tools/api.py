@@ -25,6 +25,10 @@ def dispatch(route,params,run,report,library,version):
         ident=one(params,"id","")
         if not ID.fullmatch(ident):raise BadRequest("invalid revision ID")
         return run("read-document" if route.endswith("/document") else "trace",str(library),ident)
+    if route=="/api/v1/quote":
+        ident=one(params,"id","");quote=one(params,"quote","")
+        if not ID.fullmatch(ident) or not quote.strip() or len(quote.encode("utf-8"))>8192:raise BadRequest("invalid revision or quote")
+        return run("quote-evidence",str(library),ident,quote)
     if route=="/api/v1/experiment":
         ident=one(params,"id","")
         if not ID.fullmatch(ident):raise BadRequest("invalid revision ID")

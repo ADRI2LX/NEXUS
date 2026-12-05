@@ -243,6 +243,12 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
                 elif route=="/network":
                     content=workspace.network()
                     title="Network"
+                elif route=="/quote":
+                    rid=api.one(params,"id","");quote=api.one(params,"quote","")
+                    if not api.ID.fullmatch(rid) or len(quote.encode("utf-8"))>8192:self.send_error(400);return
+                    result=run("quote-evidence",str(library),rid,quote) if quote.strip() else None
+                    content=workspace.quote_view(rid,quote,result)
+                    title="Quotation verification"
                 elif route=="/experiment":
                     rid=api.one(params,"id","")
                     if not api.ID.fullmatch(rid):self.send_error(400);return
@@ -259,6 +265,7 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
                     elif parsed.path=="/document":
                         doc=run("read-document",str(library),rid)
                         content=document_html(doc)+'<p><a href="/provenance?id='+rid+'">Trace provenance</a></p>'
+                        if doc["kind"]=="text":content+='<p><a href="/quote?id='+rid+'">Verify a literal quotation</a></p>'
                         if "urn:nexus:experiment:arithmetic-v1" in doc["sources"]:
                             content+='<p><a class="btn" href="/experiment?id='+rid+'">Reproduce signed experiment</a></p>'
                     else:

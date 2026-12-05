@@ -43,6 +43,10 @@ def assistant_view(q,result,model=None,embedding_model=None):
     body='<h1 class="ai-heading">Knowledge assistant</h1><div class="notice">'+notice+'</div><p class="muted">Retrieval: '+(esc(embedding_model)+" · neural embeddings" if embedding_model else "local lexical search")+'</p>'+form(q,"/assistant")
     if result is not None:
         body+='<div class="panel"><h2>'+("Generated answer · unverified" if result["mode"]=="local_generation" else "Retrieved evidence")+'</h2><p>'+esc(result["answer"])+'</p></div>'+cards([dict(id=x["revision_id"],title=x["title"],excerpt=x["excerpt"]+((" · Author policy: "+x["author_status"]) if "author_status" in x else "")) for x in result["sources"]])
+    if result is not None:
+        for source in result["sources"]:
+            if source.get("excerpt_byte_offset") is not None and source.get("excerpt"):
+                body+='<div class="panel"><small>Literal signed text · byte '+esc(source["excerpt_byte_offset"])+' · '+esc(source["author_fingerprint"][:16])+'…</small><p>'+esc(source["excerpt"])+'</p><a href="'+url("/quote",id=source["revision_id"],quote=source["excerpt"])+'">Check quotation against source</a></div>'
     if result is not None and result.get("citation_check"):
         check=result["citation_check"]
         body+='<div class="panel"><h3>Citation ID check</h3><p>'+esc(len(check["known"]))+' known · '+esc(len(check["unknown"]))+' unknown IDs. '+("No full revision ID cited." if check["missing"] else "")+'</p><small>Matching IDs do not verify factual claims.</small></div>'
@@ -89,3 +93,11 @@ def compose(csrf,draft=None):
 
 def experiment_view(report):
     return '<p><a href="'+url("/document",id=report["revision"])+'">Back to signed document</a></p><h1>Reproduce experiment</h1><p class="muted">Recomputed from the signed revision using the shared Rust kernel.</p><div class="panel"><h2>'+("Result matches" if report["matches"] else "Result differs")+'</h2><div class="grid">'+stat("Computed",report["actual"],"Integer result")+stat("Expected",report["expected"],"Signed expectation")+'</div><h3>Expression</h3><pre>'+esc(report["expression"])+'</pre><small>Revision: '+esc(report["revision"])+'</small><p><small>Signer: '+esc(report["author"])+'</small></p></div><div class="notice">'+esc(report["scope"])+'</div>'
+
+def quote_view(ident,quote,report):
+    body='<p><a href="'+url("/document",id=ident)+'">Read signed source</a></p><h1>Quotation verification</h1><p class="muted">Check literal text in a signed local source. This does not establish factual truth.</p><div class="panel"><form class="fields" action="/quote"><input type="hidden" name="id" value="'+esc(ident)+'"><label>Quotation<textarea name="quote" rows="6" maxlength="2000" required>'+esc(quote)+'</textarea></label><button>Verify quotation</button></form></div>'
+    if report is not None:
+        body+='<div class="panel"><h2>'+("Exact quotation found" if report["exact_match"] else "Exact quotation not found")+'</h2><p>'+esc(report["verdict"])+'</p><small>Source author: '+esc(report["source_author"])+'</small>'
+        if report["exact_match"]:body+='<p>Byte offset: '+esc(report["byte_offset"])+'</p><pre>'+esc(report["context"])+'</pre>'
+        body+='</div>'
+    return body
