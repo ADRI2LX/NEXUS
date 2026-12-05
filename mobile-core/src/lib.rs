@@ -25,6 +25,14 @@ fn library_json(input:&[u8])->Option<Vec<u8>>{
     let store=nexus_knowledge::store::Store::open(&base.join("signed-library")).ok()?;
     store.migrate(&base.join("signed-text.json")).ok()?;
     let result=match r["action"].as_str()?{
+        "author-create"=>serde_json::json!({"fingerprint":nexus_knowledge::author::create(&base.join("author-key.enc"),r["client_pin"].as_str()?.as_bytes()).ok()?}),
+        "author-inspect"=>serde_json::json!({"fingerprint":nexus_knowledge::author::fingerprint(&base.join("author-key.enc"),r["client_pin"].as_str()?.as_bytes()).ok()?}),
+        "author-publish"=>{
+            let p:serde_json::Value=serde_json::from_str(r["capsule"].as_str()?).ok()?;
+            let id=nexus_knowledge::author::publish(&store,&base.join("author-key.enc"),r["client_pin"].as_str()?.as_bytes(),p["title"].as_str()?,p["text"].as_str()?,p["parent"].as_str().filter(|s|!s.is_empty())).ok()?;
+            serde_json::json!({"id":id})
+        },
+        "evidence"=>serde_json::to_value(store.evidence(r["capsule"].as_str()?).ok()?).ok()?,
         "search"=>serde_json::to_value(store.search(r["capsule"].as_str()?).ok()?).ok()?,
         "ancestry"=>serde_json::to_value(store.ancestry(r["id"].as_str()?).ok()?).ok()?,
         "list"=>serde_json::to_value(store.list().ok()?).ok()?,

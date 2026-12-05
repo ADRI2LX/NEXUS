@@ -12,6 +12,8 @@ pub struct Store{root:PathBuf}
 #[derive(Serialize)]
 pub struct Match{pub id:String,pub title:String,pub author:String,pub score:usize}
 #[derive(Serialize)]
+pub struct Evidence{pub id:String,pub title:String,pub author:String,pub excerpt:String,pub byte_offset:usize,pub matched_terms:usize}
+#[derive(Serialize)]
 pub struct Ancestry{pub id:String,pub verified_revisions:usize,pub missing_parents:Vec<String>,pub ancestry_complete:bool}
 fn tokens(s:&str)->BTreeSet<String>{
     let normalized:String=s.nfkd().filter(|c|!is_combining_mark(*c)).flat_map(char::to_lowercase).collect();
@@ -64,6 +66,28 @@ impl Store{
         }
         hits.sort_by(|a,b|b.score.cmp(&a.score).then(a.title.cmp(&b.title)).then(a.id.cmp(&b.id)));
         Ok(hits)
+    }
+    /// Extract exact signed passages, without generating claims. All query terms
+    /// need not occur in a single passage; the count is reported explicitly.
+    pub fn evidence(&self,query:&str)->io::Result<Vec<Evidence>>{
+        if query.len()>800{return Err(invalid("query too long"));}
+        let terms=tokens(query);if terms.is_empty()||terms.len()>32{return Err(invalid("invalid query"));}
+        let mut results=Vec::new();
+        for id in self.ids()?{
+            let doc=self.read(&id)?;
+            let mut start=0usize;let mut best=None;
+            // Unicode-safe windows up to 400 characters, 80-character overlap.
+            let mut offsets:Vec<_>=doc.text.char_indices().map(|(i,_)|i).collect();offsets.push(doc.text.len());
+            while start+1<offsets.len(){
+                let end=(start+400).min(offsets.len()-1);
+                let excerpt=&doc.text[offsets[start]..offsets[end]];
+                let count=tokens(excerpt).intersection(&terms).count();
+                if count>0&&best.as_ref().map_or(true,|(n,_,_):&(usize,usize,String)|count>*n){best=Some((count,offsets[start],excerpt.to_owned()));}
+                if end==offsets.len()-1{break;}start+=320;
+            }
+            if let Some((matched_terms,byte_offset,excerpt))=best{results.push(Evidence{id:doc.id,title:doc.title,author:doc.author,excerpt,byte_offset,matched_terms});}
+        }
+        results.sort_by(|a,b|b.matched_terms.cmp(&a.matched_terms).then(a.id.cmp(&b.id)));results.truncate(8);Ok(results)
     }
     /// Verify all locally available ancestors; absence is distinct from corruption.
     pub fn ancestry(&self,id:&str)->io::Result<Ancestry>{
@@ -154,6 +178,8 @@ mod tests{
         let id=child.id();let data=serde_json::to_vec(&crate::Capsule{format:"nexus-text-capsule-v1".into(),id:id.clone(),signed:child,text:text.into()}).unwrap();
         store.import(&data).unwrap();
         assert_eq!(store.search("education").unwrap()[0].id,parent);
+        let evidence=store.evidence("EAU sciences").unwrap();assert_eq!(evidence[0].id,id);assert_eq!(evidence[0].excerpt,text);assert_eq!(evidence[0].byte_offset,0);assert_eq!(evidence[0].matched_terms,2);
+        assert!(store.evidence("notpresent").unwrap().is_empty());
         assert_eq!(store.search("EAU sciences").unwrap()[0].id,id);
         assert!(store.search("absent").unwrap().is_empty());
         assert!(store.ancestry(&id).unwrap().ancestry_complete);

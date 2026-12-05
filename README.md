@@ -370,3 +370,6 @@ The shared backup refactor exports the exact envelope byte limit for the desktop
 
 ## v0.91: native downloaded package verification
 Shared streaming signed package verifier for desktop, Android and iOS. Select a file, validate newer release, size, basename and BLAKE3 after signature verification. Android verifies a temporary private APK copy and removes it. iOS reads the selected file under its security scope. No automatic installation or platform package signature validation by NEXUS. Versions aligned to 0.91.0.
+
+## v0.92: native authoring foundation and evidence retrieval
+Shared Rust author module creates a random Ed25519 author key encrypted with the existing Argon2id/XChaCha20-Poly1305 envelope, with an author-specific plaintext domain. No overwrite. Explicit passphrase required for signing; signed text may reference a complete local parent chain. Mobile bridge exposes creation, fingerprint and publication; private key is separate from TLS/release keys. Evidence retrieval returns up to eight verbatim signed passages with original UTF-8 byte offsets and matched-term counts. No generative model, factual certification or automated publication. Tests cover wrong passwords, no replacement, revision ancestry and exact multilingual excerpts. Native controls follow.
