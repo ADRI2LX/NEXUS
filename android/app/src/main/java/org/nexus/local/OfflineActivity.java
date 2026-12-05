@@ -28,6 +28,8 @@ import java.nio.charset.StandardCharsets;
 
 public final class OfflineActivity extends Activity {
     private DraftStore store;
+    // Instance-scoped seam for lifecycle tests; production always uses Keystore.
+    PrivateUiState.Codec uiStateCodec=PrivateUiState.DEVICE;
     private boolean deviceRecoveryBusy;
     private LinearLayout root,results;
     private EditText query;
@@ -66,7 +68,7 @@ public final class OfflineActivity extends Activity {
         if(saved!=null){
             byte[] sealed=saved.getByteArray(PrivateUiState.SEALED);
             if(sealed!=null){
-                try{saved=PrivateUiState.open(sealed);}
+                try{saved=uiStateCodec.open(sealed);}
                 catch(Exception e){saved=null;lost=true;}
             }else{
                 // Do not consume legacy plaintext state from an older build.
@@ -720,7 +722,7 @@ public final class OfflineActivity extends Activity {
             state.putLong("editorId",editorId);state.putString("title",editorTitle.getText().toString());state.putString("body",editorBody.getText().toString());
             state.putString("initialTitle",initialTitle);state.putString("initialBody",initialBody);
         }
-        try{out.putByteArray(PrivateUiState.SEALED,PrivateUiState.seal(state));}
+        try{out.putByteArray(PrivateUiState.SEALED,uiStateCodec.seal(state));}
         catch(Exception e){out.putBoolean(PrivateUiState.LOST,true);}
         finally{state.clear();}
     }

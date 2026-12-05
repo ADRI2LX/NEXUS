@@ -57,5 +57,13 @@ final class PrivateUiState {
             return state;
         }finally{Arrays.fill(plain,(byte)0);parcel.recycle();}
     }
+    interface Codec {
+        byte[] seal(Bundle state)throws GeneralSecurityException,IOException;
+        Bundle open(byte[] data)throws GeneralSecurityException,IOException;
+    }
+    static final Codec DEVICE=new Codec(){
+        public byte[] seal(Bundle state)throws GeneralSecurityException,IOException{return PrivateUiState.seal(state);}
+        public Bundle open(byte[] data)throws GeneralSecurityException,IOException{return PrivateUiState.open(data);}
+    };
     private PrivateUiState(){}
 }
