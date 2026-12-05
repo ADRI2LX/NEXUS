@@ -388,3 +388,6 @@ Shared Rust calculation kernel supports exact reduced fractions, linear equation
 
 ## v0.97: offline mobile learning candidate
 Shared supervised text classification trains an ephemeral smoothed Naive Bayes candidate on explicitly labeled verified local capsules, with separate test IDs, normalized duplicate rejection, bounded vocabulary, per-example predictions, accuracy/balanced accuracy and majority baseline. No automated model activation. Suggestions require minimum test gates. CLI evaluates a portable bundle and plan; mobile ABI uses the same engine. This is not a neural model or generative AI, and small synthetic tests do not certify real-world accuracy. See docs/mobile-learning.md.
+
+## v0.98: native learning evaluation and V1 scope ledger
+Android/iOS explicitly select a JSON learning plan and display training/test counts, accuracy, balanced accuracy, baseline, minimum gates and optional candidate suggestion. No model activation or automatic upload. Mobile versions aligned with desktop at 0.98.0. See docs/v1-roadmap.md for the 17 workstreams and release blockers. This version number is not a completion percentage or V1 release certification.

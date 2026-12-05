@@ -31,7 +31,7 @@ public final class OfflineActivity extends Activity {
     private LinearLayout root,results;
     private EditText query;
     private String pendingExport;
-    private static final int EXPORT=41, IMPORT=42, BACKUP=43, RESTORE=44, CAPSULE=45, BUNDLE_IMPORT=46, BUNDLE_EXPORT=47, TRANSFER_PROFILE=48, SENDER_PROFILE=49, ENCRYPTED_RESTORE=50, UPDATE_PACKAGE=51;
+    private static final int EXPORT=41, IMPORT=42, BACKUP=43, RESTORE=44, CAPSULE=45, BUNDLE_IMPORT=46, BUNDLE_EXPORT=47, TRANSFER_PROFILE=48, SENDER_PROFILE=49, ENCRYPTED_RESTORE=50, UPDATE_PACKAGE=51, LEARNING_PLAN=52;
     private String pendingUpdateManifest,pendingUpdateSigner,pendingUpdateVersion;
     private String selectedForSend;
     private byte[] pendingSignedBundle;
@@ -322,6 +322,21 @@ public final class OfflineActivity extends Activity {
         };
         dialog.getButton(-1).setOnClickListener(v->run.accept(false));dialog.getButton(-3).setOnClickListener(v->run.accept(true));
     }
+    private void evaluateLearningPlan(byte[] bytes) throws Exception {
+        String plan=StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString();
+        new org.json.JSONObject(plan);
+        new AlertDialog.Builder(this).setTitle(tr("Evaluate local learning","Évaluer l’apprentissage local")).setMessage(tr("Train a small candidate on explicitly labeled signed documents. Nothing is published or activated. Labels are supplied by the curator.","Entraîner un petit modèle candidat sur des documents signés étiquetés explicitement. Rien n’est publié ni activé. Les étiquettes sont fournies par le curateur.")).setNegativeButton(tr("Cancel","Annuler"),null).setPositiveButton(tr("Evaluate","Évaluer"),(d,w)->{
+            new Thread(()->{
+                String result;
+                try{
+                    org.json.JSONObject report=new org.json.JSONObject(NativeCompute.library(getFilesDir(),"learn-evaluate","",plan));
+                    result=tr("Training rows: ","Documents d’entraînement : ")+report.getInt("train_rows")+"\n"+tr("Test rows: ","Documents de test : ")+report.getInt("test_rows")+"\n"+tr("Accuracy: ","Exactitude : ")+String.format(java.util.Locale.ROOT,"%.1f%%",100*report.getDouble("accuracy"))+"\n"+tr("Balanced accuracy: ","Exactitude équilibrée : ")+String.format(java.util.Locale.ROOT,"%.1f%%",100*report.getDouble("balanced_accuracy"))+"\n"+tr("Majority baseline: ","Référence majoritaire : ")+String.format(java.util.Locale.ROOT,"%.1f%%",100*report.getDouble("majority_baseline"))+"\n"+(report.getBoolean("candidate_meets_minimum")?tr("Minimum experimental gates met","Seuils expérimentaux atteints"):tr("Insufficient evaluation for a suggestion","Évaluation insuffisante pour une suggestion"))+"\n"+tr("No model activated","Aucun modèle activé");
+                    if(!report.isNull("suggestion"))result+="\n"+tr("Candidate suggestion: ","Suggestion du candidat : ")+report.getString("suggestion");
+                }catch(Exception e){result=tr("Evaluation rejected: invalid plan, missing documents or repeated data","Évaluation refusée : plan invalide, documents manquants ou données répétées");}
+                final String display=result;runOnUiThread(()->{if(!isDestroyed())new AlertDialog.Builder(this).setTitle(tr("Learning report","Rapport d’apprentissage")).setMessage(display).setPositiveButton("OK",null).show();});
+            },"nexus-learning").start();
+        }).show();
+    }
     private void evidenceDialog(){
         LinearLayout panel=column();
         label(panel,tr("Exact excerpts from verified local documents. Not a generative AI or factual verdict.","Extraits exacts de documents locaux vérifiés. Ni IA générative ni verdict factuel."),14,MUTED,false);
@@ -377,12 +392,13 @@ public final class OfflineActivity extends Activity {
         button(panel,tr("Search text and titles","Rechercher textes et titres"),()->{if(search.isEnabled())refresh.run();});
         button(panel,tr("Create signed knowledge","Créer une connaissance signée"),()->authorDialog(""));
         button(panel,tr("Evidence assistant","Assistant de preuves"),this::evidenceDialog);
+        button(panel,tr("Evaluate learning plan (JSON)","Évaluer un plan d’apprentissage (JSON)"),()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),LEARNING_PLAN));
         refresh.run();
     }
     private void updateDialog(){
         LinearLayout panel=column();
         String version;
-        try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){version="0.96.0";}
+        try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){version="0.98.0";}
         final String current=version;
         label(panel,tr("Installed version: ","Version installée : ")+current,16,INK,true);
         label(panel,tr("Verify a signed release manifest with a fingerprint obtained independently. This does not verify or install the APK.","Vérifiez un manifeste signé avec une empreinte obtenue indépendamment. Cela ne vérifie ni n’installe l’APK."),14,MUTED,false);
@@ -594,6 +610,12 @@ public final class OfflineActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==LEARNING_PLAN){
+            if(result==RESULT_OK&&data!=null&&data.getData()!=null){
+                try(java.io.InputStream in=getContentResolver().openInputStream(data.getData())){evaluateLearningPlan(boundedBytes(in,65536));}
+                catch(Exception e){Toast.makeText(this,tr("Invalid learning plan","Plan d’apprentissage invalide"),Toast.LENGTH_LONG).show();}
+            }return;
+        }
         if(request==UPDATE_PACKAGE){
             String m=pendingUpdateManifest,p=pendingUpdateSigner,current=pendingUpdateVersion;
             pendingUpdateManifest=null;pendingUpdateSigner=null;pendingUpdateVersion=null;

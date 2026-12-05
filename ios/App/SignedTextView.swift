@@ -42,6 +42,7 @@ struct SignedTextView: View {
         Form {
             Section {
                 NavigationLink("Créer une connaissance signée") { AuthorView() }.disabled(busy)
+                NavigationLink("Apprentissage local") { LearningView() }.disabled(busy)
                 NavigationLink("Assistant de preuves") { EvidenceView() }.disabled(busy)
                 NavigationLink("Sauvegarde protégée") { EncryptedBackupView() }.disabled(busy)
                 NavigationLink("Recevoir un lot directement") { DirectReceiveView() }.disabled(busy)
