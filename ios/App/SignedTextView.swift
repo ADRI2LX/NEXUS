@@ -41,6 +41,7 @@ struct SignedTextView: View {
     var body: some View {
         Form {
             Section {
+                NavigationLink("Sauvegarde protégée") { EncryptedBackupView() }.disabled(busy)
                 NavigationLink("Recevoir un lot directement") { DirectReceiveView() }.disabled(busy)
                 Button("Importer un texte ou un lot signé") { importing = true }.disabled(busy)
                 Button("Exporter la bibliothèque (1 Mio max.)") { exportId = ""; exportWarning = true }.disabled(busy || entries.isEmpty)

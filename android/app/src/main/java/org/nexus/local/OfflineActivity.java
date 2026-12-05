@@ -31,7 +31,7 @@ public final class OfflineActivity extends Activity {
     private LinearLayout root,results;
     private EditText query;
     private String pendingExport;
-    private static final int EXPORT=41, IMPORT=42, BACKUP=43, RESTORE=44, CAPSULE=45, BUNDLE_IMPORT=46, BUNDLE_EXPORT=47, TRANSFER_PROFILE=48, SENDER_PROFILE=49;
+    private static final int EXPORT=41, IMPORT=42, BACKUP=43, RESTORE=44, CAPSULE=45, BUNDLE_IMPORT=46, BUNDLE_EXPORT=47, TRANSFER_PROFILE=48, SENDER_PROFILE=49, ENCRYPTED_RESTORE=50;
     private String selectedForSend;
     private byte[] pendingSignedBundle;
     private int pad;
@@ -232,6 +232,39 @@ public final class OfflineActivity extends Activity {
             },"nexus-direct-receive").start();
         });
     }
+    private void encryptedBackupDialog(String encrypted){
+        boolean restore=encrypted!=null;
+        LinearLayout panel=column();
+        label(panel,tr("Use a strong passphrase of at least 12 UTF-8 bytes. Lost passphrases cannot be recovered. The active library is not encrypted.","Utilisez une phrase secrète forte d’au moins 12 octets UTF-8. Une phrase perdue ne peut être récupérée. La bibliothèque active n’est pas chiffrée."),14,MUTED,false);
+        EditText pass=field(panel,tr("Passphrase","Phrase secrète"),"",256);
+        pass.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        EditText confirm=restore?null:field(panel,tr("Repeat passphrase","Confirmer la phrase secrète"),"",256);
+        if(confirm!=null)confirm.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        TextView status=label(panel,"",14,INK,false);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(restore?tr("Restore encrypted backup","Restaurer la sauvegarde chiffrée"):tr("Encrypt signed backup","Chiffrer la sauvegarde signée")).setView(panel).setPositiveButton(restore?tr("Restore","Restaurer"):tr("Encrypt","Chiffrer"),null).setNegativeButton(tr("Cancel","Annuler"),null).create();
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            String secret=pass.getText().toString();
+            if(secret.getBytes(StandardCharsets.UTF_8).length<12||(!restore&&!secret.equals(confirm.getText().toString()))){status.setText(tr("Passphrase too short or confirmation differs","Phrase trop courte ou confirmation différente"));return;}
+            pass.setText("");if(confirm!=null)confirm.setText("");
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);dialog.setCancelable(false);
+            status.setText(tr("Working…","Traitement…"));
+            new Thread(()->{
+                try{
+                    String result=NativeCompute.library(getFilesDir(),restore?"restore-encrypted":"encrypt-bundle","",restore?encrypted:"",secret);
+                    runOnUiThread(()->{
+                        if(isDestroyed()||!dialog.isShowing())return;
+                        dialog.dismiss();
+                        if(restore){Toast.makeText(this,tr("Verified backup restored without replacing existing documents","Sauvegarde vérifiée restaurée sans écraser les documents existants"),Toast.LENGTH_LONG).show();}
+                        else{
+                            pendingSignedBundle=result.getBytes(StandardCharsets.UTF_8);
+                            startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"nexus-encrypted-backup.json"),BUNDLE_EXPORT);
+                        }
+                    });
+                }catch(Exception e){runOnUiThread(()->{if(!isDestroyed()&&dialog.isShowing()){status.setText(tr("Backup rejected: wrong passphrase, damaged file, busy or over limit","Sauvegarde refusée : phrase incorrecte, fichier altéré, bibliothèque occupée ou limite dépassée"));dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(true);dialog.setCancelable(true);}});}
+            },"nexus-encrypted-backup").start();
+        });
+    }
     private void exportSignedBundle(String id){
         try{
             pendingSignedBundle=NativeCompute.library(getFilesDir(),"export-bundle",id,"").getBytes(StandardCharsets.UTF_8);
@@ -293,7 +326,7 @@ public final class OfflineActivity extends Activity {
     private void updateDialog(){
         LinearLayout panel=column();
         String version;
-        try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){version="0.86.0";}
+        try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){version="0.89.0";}
         final String current=version;
         label(panel,tr("Installed version: ","Version installée : ")+current,16,INK,true);
         label(panel,tr("Verify a signed release manifest with a fingerprint obtained independently. This does not verify or install the APK.","Vérifiez un manifeste signé avec une empreinte obtenue indépendamment. Cela ne vérifie ni n’installe l’APK."),14,MUTED,false);
@@ -395,6 +428,8 @@ public final class OfflineActivity extends Activity {
         button(root,tr("Signed knowledge library","Bibliothèque des connaissances signées"),this::openCapsule);
         button(root,tr("Receive direct signed batch","Recevoir un lot signé directement"),()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),TRANSFER_PROFILE));
         button(root,tr("Import signed batch","Importer un lot signé"),()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),BUNDLE_IMPORT));
+        button(root,tr("Encrypted signed backup","Sauvegarde signée chiffrée"),()->encryptedBackupDialog(null));
+        button(root,tr("Restore encrypted backup","Restaurer la sauvegarde chiffrée"),()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),ENCRYPTED_RESTORE));
         button(root,tr("Export signed library (up to 1 MiB)","Exporter la bibliothèque signée (1 Mio max.)"),()->new AlertDialog.Builder(this).setMessage(tr("Unencrypted signed documents. Choose a trusted destination.","Documents signés non chiffrés. Choisissez un emplacement de confiance.")).setNegativeButton(tr("Cancel","Annuler"),null).setPositiveButton(tr("Export","Exporter"),(d,w)->exportSignedBundle("")).show());
         button(root,tr("Application updates","Mises à jour"),this::updateDialog);
         label(root,tr("Library care","Gestion de la bibliothèque"),18,INK,true);
@@ -482,6 +517,14 @@ public final class OfflineActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==ENCRYPTED_RESTORE){
+            if(result==RESULT_OK&&data!=null&&data.getData()!=null){
+                try(java.io.InputStream in=getContentResolver().openInputStream(data.getData())){
+                    byte[] bytes=boundedBytes(in,2100000);
+                    encryptedBackupDialog(StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString());
+                }catch(Exception e){Toast.makeText(this,tr("Invalid backup","Sauvegarde invalide"),Toast.LENGTH_LONG).show();}
+            }return;
+        }
         if(request==SENDER_PROFILE){
             String id=selectedForSend;selectedForSend=null;
             if(result==RESULT_OK&&data!=null&&data.getData()!=null){

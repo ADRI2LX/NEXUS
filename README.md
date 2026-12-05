@@ -359,3 +359,6 @@ Mobile search now retrieves signed text and titles with case/accent normalizatio
 
 ## v0.88: shared authenticated encrypted backups
 Desktop backup operations now use the shared original NEXBAK01 encryption implementation (Argon2id 64 MiB/3 passes, XChaCha20-Poly1305). Mobile ABI encrypts a signed text bundle into a JSON wrapper containing the hex-encoded authenticated envelope and restores it only after successful authentication and signature checks. Passphrase 12–1024 UTF-8 bytes, 1 MiB plaintext batch limit. No replacement of existing knowledge. Serialized native operations fail busy rather than racing. This protects portable backup files, not the active library or all native memory. No recovery for lost passwords. Native UI follows.
+
+## v0.89: encrypted backup screens
+Android and iOS can export and restore authenticated encrypted signed text batches through OS file pickers. Explicit passphrase confirmation on export, password fields, background worker for KDF, and no overwrite on restore. Whole collection must fit the 1 MiB plaintext batch limit. This is not an encrypted filesystem, full device backup, or lost-password recovery. The update verifier remains available. Versions aligned to 0.89.0.
