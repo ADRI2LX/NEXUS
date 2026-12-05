@@ -12,8 +12,9 @@ import subprocess
 import tempfile
 import warnings
 import time
+import threading
 
-from ide_store import Store, schema_state, private_file, APPLICATION_ID, SCHEMA_VERSION, EXPECTED_SQL
+from ide_store import Store, Locked, schema_state, private_file, APPLICATION_ID, SCHEMA_VERSION, EXPECTED_SQL
 from workspace_backup import MAX_BYTES, MAX_ENVELOPE, path_outside_library, regular, readonly, validate_connection
 
 
@@ -113,13 +114,61 @@ def load(db, binary, path, password, scope):
 
 class Vault(Store):
     """Same workspace methods as Store, with encrypted disk persistence."""
-    def __init__(self, binary, path, library, password):
+    def __init__(self, binary, path, library, password, idle_seconds=None):
         self.binary = Path(binary).resolve(strict=True)
         self.path = path_outside_library(path, library)
         self.scope = str(Path(library).resolve())
-        self.password = password
-        with self.connection():
-            pass
+        if idle_seconds is not None and not 1 <= idle_seconds <= 3600:
+            raise ValueError("invalid vault idle timeout")
+        self._password = bytearray(password)
+        self._mutex = threading.RLock()
+        self._idle_seconds = idle_seconds
+        self._deadline = None
+        self._timer = None
+        self._generation = 0
+        self._closed = False
+        try:
+            with self.connection():
+                pass
+        except BaseException:
+            self.close()
+            raise
+
+    def _arm(self):
+        if self._idle_seconds is None or self._closed:
+            return
+        self._generation += 1
+        generation = self._generation
+        if self._timer is not None:
+            self._timer.cancel()
+        self._deadline = time.monotonic() + self._idle_seconds
+        self._timer = threading.Timer(self._idle_seconds, self._expire, (generation,))
+        self._timer.daemon = True
+        self._timer.start()
+
+    def _expire(self, generation):
+        with self._mutex:
+            if generation == self._generation and not self._closed:
+                self.close()
+
+    def close(self):
+        """Lock irreversibly for this session; wait for any active transaction."""
+        with self._mutex:
+            self._closed = True
+            self._generation += 1
+            if self._timer is not None:
+                self._timer.cancel()
+                self._timer = None
+            for i in range(len(self._password)):
+                self._password[i] = 0
+            self._password.clear()
+
+    @property
+    def is_locked(self):
+        with self._mutex:
+            if self._deadline is not None and time.monotonic() >= self._deadline:
+                self.close()
+            return self._closed
 
     @classmethod
     def create(cls, binary, path, library, password, source=None):
@@ -160,18 +209,24 @@ class Vault(Store):
 
     @contextmanager
     def connection(self):
-        with locked(self.path), closing(memory_db()) as db:
-            load(db, self.binary, self.path, self.password, self.scope)
-            db.execute("BEGIN IMMEDIATE")
-            try:
-                yield db
-                db.commit()
-                if db.total_changes:
-                    verify(db, self.scope)
-                    publish(self.path, crypt(self.binary, self.password, serialized(db), True), create=False)
-            except BaseException:
-                db.rollback()
-                raise
+        with self._mutex:
+            if self.is_locked:
+                raise Locked("Vault locked; restart NEXUS from the terminal to unlock")
+            # Treat an active transaction as activity. The timer cannot erase
+            # credentials while encryption/publication is running.
+            with locked(self.path), closing(memory_db()) as db:
+                load(db, self.binary, self.path, self._password, self.scope)
+                db.execute("BEGIN IMMEDIATE")
+                try:
+                    yield db
+                    db.commit()
+                    if db.total_changes:
+                        verify(db, self.scope)
+                        publish(self.path, crypt(self.binary, self._password, serialized(db), True), create=False)
+                except BaseException:
+                    db.rollback()
+                    raise
+            self._arm()
 
 
 def rekey_copy(binary, source, target, library, old_password, new_password):

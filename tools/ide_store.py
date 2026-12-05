@@ -53,6 +53,7 @@ def private_file(path, *, optional=False):
     if os.name=="posix" and (info.st_uid!=os.geteuid() or info.st_mode & 0o077):
         raise PermissionError("workspace files must be owned by the current user and private (chmod 600)")
 class Conflict(ValueError):pass
+class Locked(ValueError):pass
 
 def ident(value):
     if not isinstance(value,str) or not ID.fullmatch(value):raise ValueError("invalid workspace ID")

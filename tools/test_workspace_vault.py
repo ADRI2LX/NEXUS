@@ -110,3 +110,44 @@ class VaultTests(unittest.TestCase):
             with store.connection() as db:
                 db.execute("UPDATE projects SET archived=2 WHERE id=?", (project,))
         self.assertEqual(self.path.read_bytes(), original)
+
+
+    def test_explicit_lock_is_irreversible_for_session(self):
+        from ide_store import Locked
+        store = self.create()
+        project = store.create_project("Science")
+        original = self.path.read_bytes()
+        store.close()
+        self.assertTrue(store.is_locked)
+        self.assertEqual(store._password, bytearray())
+        with self.assertRaises(Locked):
+            store.save(project, "Title", "rejected")
+        self.assertEqual(self.path.read_bytes(), original)
+        store.close()
+        self.assertEqual(len(vault.Vault(self.binary, self.path, self.library, self.password).projects()), 1)
+
+    def test_idle_expiry_and_stale_timer(self):
+        from ide_store import Locked
+        self.create()
+        # Exercise generation checks deterministically, without wall-clock sleeps.
+        store = vault.Vault(self.binary, self.path, self.library, self.password, idle_seconds=300)
+        self.addCleanup(store.close)
+        generation = store._generation
+        store.projects()
+        self.assertGreater(store._generation, generation)
+        store._expire(generation)
+        self.assertFalse(store.is_locked)
+        store._expire(store._generation)
+        self.assertTrue(store.is_locked)
+        with self.assertRaises(Locked):
+            store.projects()
+
+    def test_overdue_access_rejected_even_without_timer_callback(self):
+        from ide_store import Locked
+        self.create()
+        store = vault.Vault(self.binary, self.path, self.library, self.password, idle_seconds=300)
+        self.addCleanup(store.close)
+        with patch.object(vault.time, "monotonic", return_value=store._deadline + 1):
+            with self.assertRaises(Locked):
+                store.projects()
+        self.assertTrue(store.is_locked)

@@ -62,6 +62,7 @@ def main():
     p.add_argument("--publish-key",type=pathlib.Path)
     p.add_argument("--workspace-db",type=pathlib.Path)
     p.add_argument("--workspace-vault",type=pathlib.Path,help="experimental encrypted workspace file")
+    p.add_argument("--vault-idle-minutes",type=int,default=5,help="lock private workspace after 1–60 minutes without workspace activity")
     p.add_argument("--create-vault",action="store_true",help="create a new encrypted vault, optionally from --workspace-db; does not start server")
     p.add_argument("--rekey-vault-to",type=pathlib.Path,help="create a verified copy with a new passphrase; original remains valid")
     p.add_argument("--workspace-backup",choices=("create","restore","verify"),help="terminal-only encrypted workspace maintenance; does not start the server")
@@ -75,6 +76,7 @@ def main():
     p.add_argument("--trusted-only",action="store_true")
     a=p.parse_args()
     if a.port!=0 and not 1024<=a.port<=65535:p.error("invalid port")
+    if not 1<=a.vault_idle_minutes<=60:p.error("vault idle timeout must be 1–60 minutes")
     binary=a.binary.resolve(strict=True)
     if a.rekey_vault_to and (not a.workspace_vault or a.create_vault):p.error("--rekey-vault-to requires an existing --workspace-vault")
     if a.create_vault and not a.workspace_vault:p.error("--create-vault requires --workspace-vault")
@@ -103,14 +105,18 @@ def main():
             if a.create_vault:
                 workspace_vault.Vault.create(binary,a.workspace_vault,a.library,password,source=a.workspace_db)
                 print("Encrypted workspace created; original database unchanged.");return
-            vault=workspace_vault.Vault(binary,a.workspace_vault,a.library,password)
+            vault=workspace_vault.Vault(binary,a.workspace_vault,a.library,password,idle_seconds=a.vault_idle_minutes*60)
+            del password
         except (OSError,ValueError,sqlite3.Error,subprocess.SubprocessError,Warning) as error:
             p.exit(1,f"Workspace vault rejected: {error}\n")
-    a.library.mkdir(parents=True,exist_ok=True)
-    with HTTPServer(("127.0.0.1",a.port),hub.make_handler(binary,a.library.resolve(),model=a.model,model_registry=a.model_registry,embedding_index=a.embedding_index,embedding_model=a.embedding_model,publish_key=a.publish_key,trust_policy=a.trust_policy,trusted_only=a.trusted_only,workspace_db=a.workspace_db,peer_registry=a.peer_registry,workspace_store=vault)) as server:
-        url=f"http://127.0.0.1:{server.server_port}/"
-        print("NEXUS Desktop | "+url+" | Ctrl+C to stop",flush=True)
-        if not a.no_browser:webbrowser.open(url)
-        try:server.serve_forever()
-        except KeyboardInterrupt:pass
+    try:
+        a.library.mkdir(parents=True,exist_ok=True)
+        with HTTPServer(("127.0.0.1",a.port),hub.make_handler(binary,a.library.resolve(),model=a.model,model_registry=a.model_registry,embedding_index=a.embedding_index,embedding_model=a.embedding_model,publish_key=a.publish_key,trust_policy=a.trust_policy,trusted_only=a.trusted_only,workspace_db=a.workspace_db,peer_registry=a.peer_registry,workspace_store=vault)) as server:
+            url=f"http://127.0.0.1:{server.server_port}/"
+            print("NEXUS Desktop | "+url+" | Ctrl+C to stop",flush=True)
+            if not a.no_browser:webbrowser.open(url)
+            try:server.serve_forever()
+            except KeyboardInterrupt:pass
+    finally:
+        if vault is not None:vault.close()
 if __name__=="__main__":main()

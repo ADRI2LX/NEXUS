@@ -113,6 +113,9 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
             self.connection.settimeout(2)
             self.close_connection=True
             self.send_error(status)
+        def vault_locked(self):
+            content='<h1>Workspace vault locked</h1><p class="notice">Restart NEXUS from the terminal and enter your passphrase to unlock. Unsaved browser edits are not recovered.</p>'
+            self.html_response(423,workspace.page("Vault locked","/ide",content,version,publishing_enabled=signing_key is not None,ide_enabled=True),"/ide")
         def ide_post(self):
             if ide is None:self.reject_post(404);return
             host=self.headers.get("Host")
@@ -130,7 +133,10 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
                 token=fields.get("csrf","")
                 if not publishing.ID.fullmatch(token) or not secrets.compare_digest(token,csrf):self.send_error(403);return
                 action=fields.get("action")
-                if action=="project":
+                if action=="lock-vault" and workspace_store is not None and hasattr(ide,"close"):
+                    if set(fields)!={"action","csrf"}:raise ValueError("invalid lock form")
+                    ide.close();location="/ide"
+                elif action=="project":
                     project=ide.create_project(fields["name"]);location="/ide?project="+project
                 elif action=="save":
                     key=ide.save(fields["project"],fields["title"],fields["body"],fields.get("id") or None,int(fields["version"]))
@@ -141,6 +147,8 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
                     key=fields["id"];ide.archive(key,int(fields["version"]),action=="archive")
                     location="/ide/edit?id="+key
                 else:raise ValueError("unknown action")
+            except ide_store.Locked:
+                self.vault_locked();return
             except ide_store.Conflict as e:
                 if fields.get("action")=="save":
                     content='<h1>Edit conflict</h1><div class="notice">'+workspace.esc(str(e))+' Copy your submitted text before reopening.</div><p>'+workspace.esc(fields["title"])+'</p><pre>'+workspace.esc(fields["body"])+'</pre><p><a href="'+workspace.url("/ide/edit",id=fields["id"])+'">Reopen current document</a></p>'
@@ -340,7 +348,11 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
                 else:
                     self.send_error(404)
                     return
+                if route in ("/ide","/ide/edit","/ide/history") and workspace_store is not None and hasattr(ide,"close"):
+                    content=ide_view.form(csrf,"lock-vault",'<button>Lock private workspace</button>')+content
                 body=workspace.page(title,route,content,version,publishing_enabled=signing_key is not None,ide_enabled=ide is not None)
+            except ide_store.Locked:
+                self.vault_locked();return
             except (OSError,ValueError,subprocess.SubprocessError,ide_store.sqlite3.Error):
                 self.send_error(503,"Local library unavailable")
                 return
