@@ -223,6 +223,47 @@ def rejected_publication(csrf,request,locked):
     data=request["publication"]
     heading="Private library locked" if locked else "Publication not confirmed"
     return '<h1>'+heading+'</h1><p class="notice">Check the library before retrying. Your submitted text is shown below for recovery; the server cannot confirm publication. Copy it before closing.</p><label>Title<input readonly value="'+esc(data["title"])+'"></label><label>Submitted document<textarea readonly rows="16">'+esc(data["text"])+'</textarea></label><a href="/private-library">Return</a>'
+def trust_summary(result,action,policy_path):
+    """Read only the explicitly configured local policy, never infer credibility.
+    Invalid policies fail closed (unavailable), not silently all-trusted.
+    """
+    if action not in ("provenance","quote"):return result
+    result=dict(result)
+    policy=None
+    state="not configured"
+    if policy_path is not None:
+        try:
+            path=pathlib.Path(policy_path)
+            private_file(path)
+            with path.open("rb") as stream:raw=stream.read(1024*1024+1)
+            if len(raw)>1024*1024:raise ValueError("policy size")
+            def unique(pairs):
+                out={}
+                for k,value in pairs:
+                    if k in out:raise ValueError("duplicate policy field")
+                    out[k]=value
+                return out
+            parsed=json.loads(raw,object_pairs_hook=unique)
+            if not isinstance(parsed,dict) or set(parsed)!={"authors"} or not isinstance(parsed["authors"],dict):
+                raise ValueError("invalid policy")
+            policy=parsed["authors"]
+            if any(not valid_id(k) or not isinstance(value,str) or value not in ("trusted","blocked","unknown") for k,value in policy.items()):
+                raise ValueError("invalid policy entry")
+            state="configured"
+        except (OSError,ValueError,RecursionError):
+            state="unavailable"
+            policy=None
+    def status(fingerprint):
+        return policy.get(fingerprint,"unknown") if policy is not None else "not assessed"
+    result["policy_state"]=state
+    if action=="provenance":
+        result["authors"]=[dict(author,trust_status=status(author["fingerprint"])) for author in result["authors"]]
+        counts={name:0 for name in ("trusted","blocked","unknown","not assessed")}
+        for author in result["authors"]:counts[author["trust_status"]]+=author["revisions"]
+        result["trust_counts"]=counts
+    else:result["author_trust_status"]=status(result["source_author"])
+    return result
+
 def view(session,csrf,request=None,result=None):
     body='<section class="hero"><div class="eyebrow">Private knowledge</div><h1>Encrypted library</h1><p>Signed knowledge in a separately configured encrypted vault.</p></section>'
     if session is None:return body+'<div class="notice">Not configured. Start NEXUS with --signed-library-vault pointing to an existing vault. The ordinary library is separate.</div>'
@@ -264,11 +305,20 @@ def view(session,csrf,request=None,result=None):
         body+='<h3>Direct children (up to 100)</h3>'
         for ident in result["direct_children"]:body+=button(csrf,"provenance",ident,id=ident)
         body+='<h3>Authors of this revision and its ancestors</h3><ul>'
-        for author in result["authors"]:body+='<li><code>'+esc(author["fingerprint"])+'</code> · '+esc(author["revisions"])+' revisions · Trust not assessed</li>'
-        body+='</ul><h3>Declared sources</h3><ul>'+''.join('<li>'+esc(s)+'</li>' for s in revision["sources"])+'</ul></section>'
+        for author in result["authors"]:
+            status=author.get("trust_status","not assessed")
+            body+='<li><code>'+esc(author["fingerprint"])+'</code> · '+esc(author["revisions"])+' revisions · '+esc("Trust "+status)+'</li>'
+        body+='</ul>'
+        if result.get("policy_state")=="configured":
+            counts=result["trust_counts"]
+            body+='<p>Revision policy counts: '+esc(counts["trusted"])+' trusted · '+esc(counts["blocked"])+' blocked · '+esc(counts["unknown"])+' unknown.</p>'
+            if counts["blocked"] or counts["unknown"]:body+='<div class="notice">This ancestry includes blocked or unknown authors. Review the history before trusting or sharing it.</div>'
+        elif result.get("policy_state")=="unavailable":body+='<div class="notice">Local trust policy unavailable or invalid. No author assessment performed.</div>'
+        body+='<h3>Declared sources</h3><ul>'+''.join('<li>'+esc(s)+'</li>' for s in revision["sources"])+'</ul></section>'
     elif action=="quote":
         body+='<section class="panel"><h2>Literal quotation verification</h2><p>'+("Exact quotation found" if result["exact_match"] else "Exact quotation not found")+'</p>'
-        body+='<p>Source author: <code>'+esc(result["source_author"])+'</code></p>'
+        body+='<p>Source author: <code>'+esc(result["source_author"])+'</code> · '+esc("Trust "+result.get("author_trust_status","not assessed"))+'</p>'
+        if result.get("policy_state")=="unavailable":body+='<p>Local trust policy unavailable or invalid.</p>'
         if result["exact_match"]:body+='<p>Byte offset: '+esc(result["byte_offset"])+'</p><pre>'+esc(result["context"])+'</pre>'
         body+='<div class="notice">Literal matching only. No assessment of paraphrases, credibility or factual truth.</div>'+button(csrf,"read","Return to source",id=result["source_revision"])+'</section>'
     elif action=="read":

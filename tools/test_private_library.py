@@ -39,3 +39,26 @@ class PrivateLibraryTest(unittest.TestCase):
         self.assertEqual(p.parse(("csrf=token&action=provenance&id="+ident).encode(),"token"),{"action":"provenance","id":ident})
         self.assertEqual(p.parse(("csrf=token&action=quote&id="+ident+"&quote=exact").encode(),"token"),{"action":"quote","id":ident,"quote":"exact"})
         with self.assertRaises(ValueError):p.parse(("csrf=token&action=quote&id="+ident+"&quote=").encode(),"token")
+
+    def test_trust_summary_strict_and_read_only(self):
+        import tempfile
+        from pathlib import Path
+        import json
+        a,b,c="a"*64,"b"*64,"c"*64
+        result={"authors":[{"fingerprint":a,"revisions":2},{"fingerprint":b,"revisions":1},{"fingerprint":c,"revisions":3}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"policy.json"
+            path.touch(mode=0o600)
+            path.write_text(json.dumps({"authors":{a:"trusted",b:"blocked"}}))
+            before=path.read_bytes()
+            checked=p.trust_summary(result,"provenance",path)
+            self.assertEqual(checked["trust_counts"],{"trusted":2,"blocked":1,"unknown":3,"not assessed":0})
+            self.assertEqual(p.trust_summary({"source_author":b},"quote",path)["author_trust_status"],"blocked")
+            self.assertEqual(path.read_bytes(),before)
+            self.assertNotIn("trust_status",result["authors"][0])
+            path.write_text('{"authors":{},"authors":{}}')
+            self.assertEqual(p.trust_summary(result,"provenance",path)["policy_state"],"unavailable")
+            self.assertEqual(p.trust_summary(result,"provenance",path)["trust_counts"]["not assessed"],6)
+            path.unlink()
+            self.assertEqual(p.trust_summary(result,"provenance",path)["policy_state"],"unavailable")
+            self.assertEqual(p.trust_summary(result,"provenance",None)["policy_state"],"not configured")

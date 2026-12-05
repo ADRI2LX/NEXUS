@@ -24,8 +24,11 @@ def run(binary):
         vault.touch(mode=0o600)
         vault.write_bytes(crypt(binary,password,b"NXLIB001"+bytes(4),True))
         session=Session(binary,vault,library,password,author_key=key,author_password=key_password)
+        policy=root/"trust.json"
+        policy.touch(mode=0o600)
+        policy.write_text(json.dumps({"authors":{session.author:"trusted"}}),encoding="utf-8")
         try:
-            with HTTPServer(("127.0.0.1",0),hub.make_handler(binary,library,signed_library_session=session)) as server:
+            with HTTPServer(("127.0.0.1",0),hub.make_handler(binary,library,signed_library_session=session,trust_policy=policy)) as server:
                 worker=threading.Thread(target=server.serve_forever,daemon=True);worker.start()
                 origin=f"http://127.0.0.1:{server.server_port}"
                 opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -78,9 +81,12 @@ def run(binary):
                     assert req({"csrf":csrf,"action":"download","id":ident})[0]==400
                     status,body,_=req({"csrf":csrf,"action":"provenance","id":attachment})
                     assert status==200 and "Verified revision provenance" in body and "Ancestors: 1" in body
-                    assert "Trust not assessed" in body and ident in body
+                    assert "Trust trusted" in body and ident in body and "2 trusted" in body
+                    policy.write_text(json.dumps({"authors":{session.author:"blocked"}}),encoding="utf-8")
+                    status,body,_=req({"csrf":csrf,"action":"provenance","id":attachment})
+                    assert status==200 and "Trust blocked" in body and "2 blocked" in body
                     status,body,_=req({"csrf":csrf,"action":"quote","id":ident,"quote":"secret fixture <script>proof</script>"})
-                    assert status==200 and "Exact quotation found" in body and "&lt;script&gt;" in body and "<script>" not in body
+                    assert status==200 and "Exact quotation found" in body and "&lt;script&gt;" in body and "<script>" not in body and "Trust blocked" in body
                     status,body,_=req({"csrf":csrf,"action":"quote","id":ident,"quote":"nonexistent quote"})
                     assert status==200 and "Exact quotation not found" in body
                     assert req({"csrf":csrf,"action":"quote","id":attachment,"quote":"binary"})[0]==400
@@ -90,7 +96,7 @@ def run(binary):
                     assert session.is_locked and not session._password and not session._key_password
                     assert req(fields)[0]==423 and vault.read_bytes()==updated
                     assert req(path="/private-library?query=secret")[0]==400
-                    assert set(p.name for p in root.iterdir())=={"private.nxl","author.nxk"}
+                    assert set(p.name for p in root.iterdir())=={"private.nxl","author.nxk","trust.json"}
                 finally:
                     server.shutdown();worker.join(timeout=5)
         finally:session.close()

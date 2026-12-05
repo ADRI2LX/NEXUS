@@ -179,7 +179,7 @@ pub fn verify(path:&Path,password:&[u8])->io::Result<Report>{
 }
 /// An authenticated read-only session. Holds only the bounded decrypted
 /// snapshot in memory. It neither modifies the vault nor materializes a store.
-#[derive(Debug,Serialize)]
+#[derive(Serialize)]
 pub struct PrivateProvenance{
     pub revision:crate::reader::Document,
     pub ancestor_count:usize,
@@ -255,7 +255,8 @@ impl ReadSession{
             if r.revision.parents.iter().any(|p|p==id){children.push(rid.to_owned());}
             graph.insert(rid,r);
         }
-        let revision=self.read(id)?;
+        let mut revision=self.read(id)?;
+        revision.text=None; // Provenance only; do not serialize the document body here.
         let mut seen=BTreeSet::new();
         let mut pending=vec![id.to_owned()];
         let mut authors=BTreeMap::<String,usize>::new();
@@ -1348,6 +1349,7 @@ mod private_truth_tests{
         let p=session.provenance(&c).unwrap();
         assert_eq!(p.ancestor_count,2);assert_eq!(p.authors[0].revisions,3);
         assert!(p.signature_verified);assert!(!p.factual_truth_verified);
+        assert!(p.revision.text.is_none());
         assert_eq!(session.provenance(&a).unwrap().children_total,2);
         let q=session.quote(&a,"24 élèves").unwrap();
         assert!(q.exact_match);assert_eq!(q.context.as_deref(),Some("Échantillon : 24 élèves."));

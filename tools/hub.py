@@ -236,6 +236,7 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
                     content=private_library.view(signed_library_session,csrf,request)
                 else:
                     result=signed_library_session.query(request)
+                    result=private_library.trust_summary(result,request["action"],trust_policy)
                     content=private_library.view(signed_library_session,csrf,request,result)
                 status=200
             except PermissionError:
