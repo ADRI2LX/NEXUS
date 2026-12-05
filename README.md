@@ -253,3 +253,6 @@ The bounded i64 reverse Polish arithmetic verifier now lives in crates/compute a
 
 ## v0.58: signed experiment workspace and API
 Signed arithmetic experiment documents now link to a reproduction page. The browser and desktop recompute the signed expression with the shared Rust kernel and show the expected and actual integers, signer, revision and verification scope. GET /api/v1/experiment?id=REVISION and Client.experiment expose the same report. A mismatch is a report, not a factual truth judgment. Invalid documents are rejected. HTTP smoke tests publish and reproduce a real signed experiment on each desktop OS. Mobile APK and iOS simulator versions remain 0.57.
+
+## v0.59: IDE workspace persistence foundation
+The new local SQLite workspace stores named projects and unsigned editable documents separately from the signed library. Bounded documents, optimistic version checks, archive/restore, literal search and library scoping are tested. No executable code, credentials or arbitrary filesystem paths are accepted by this module. It is a private local database, not encrypted; trust the device. UI integration follows in the next version.
