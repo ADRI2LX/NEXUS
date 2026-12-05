@@ -1,15 +1,9 @@
 name: Desktop packages
 on:
   push:
-    paths:
-      - 'desktop/**'
-      - 'tools/**'
-      - 'src/**'
-      - 'crates/compute/**'
-      - 'crates/knowledge/**'
-      - 'crates/discovery/**'
-      - 'Cargo.toml'
-      - '.github/workflows/desktop.yml'
+    branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -49,6 +43,7 @@ jobs:
           mkdir -p release-output
           VERSION=$(./target/release/${{ matrix.binary }} version)
           python tools/package_release.py --source dist/Nexus --output release-output --version "$VERSION" --platform "${{ matrix.platform }}" --commit "$GITHUB_SHA"
+          python tools/verify_release.py --directory release-output --version "$VERSION" --platform "${{ matrix.platform }}" --commit "$GITHUB_SHA"
       - uses: actions/upload-artifact@v4
         with:
           name: nexus-release-candidate-${{ matrix.platform }}

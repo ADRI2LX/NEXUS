@@ -1,14 +1,9 @@
 name: iOS client
 on:
   push:
-    paths:
-      - 'ios/**'
-      - 'mobile-core/**'
-      - 'crates/compute/**'
-      - 'crates/knowledge/**'
-      - 'crates/discovery/**'
-      - 'examples/mobile-drafts.json'
-      - '.github/workflows/ios.yml'
+    branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read

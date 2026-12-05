@@ -34,3 +34,13 @@ Do not advertise a signed IPA, Windows installer, a fully integrated mobile hist
 - Stronger privacy: active library encryption, OS key storage, encrypted recovery of all data (current batch backup is limited to 1 MiB), migration and disk-failure tests.
 - Native inference on real devices, multimodal models and measured multilingual quality, representative learning evaluations, memory provenance.
 - Release signing credentials controlled by the maintainer, stable Android signing identity, Apple signing/distribution, install/upgrade/rollback testing, verified real release assets, accessible UI acceptance. No production keys should be checked into source control.
+
+
+## Exact-commit builds and independent archive verification
+All three client workflows run on every push to main and every pull request targeting main, in addition to manual dispatch. This avoids path-filter gaps in the release evidence; it increases CI usage. Pull-request merge commits are not substitutes for main's exact source commit.
+
+Desktop packaging now verifies each generated archive with the separate verify_release.py tool before artifact upload. A maintainer can repeat the check after downloading the archive and its adjacent JSON:
+
+    python tools/verify_release.py --directory downloads --version 0.99.0 --platform windows --commit EXPECTED_FULL_SOURCE_SHA
+
+Use the independently expected version, platform and exact commit, not values copied blindly from the evidence. The verifier rejects malformed/duplicate metadata, unexpected build identity, non-regular files, excess bytes, truncation and SHA-256 mismatches. It never extracts or installs the archive. Both files must come from a trusted directory; unsigned evidence does not authenticate the publisher or protect against replacement of both files. Signed distribution, physical acceptance, recovery and independent security review remain required.

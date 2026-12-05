@@ -1,23 +1,9 @@
 name: Android client
 on:
   push:
-    paths:
-      - 'android/**'
-      - 'mobile-core/**'
-      - 'crates/compute/**'
-      - 'crates/knowledge/**'
-      - 'crates/discovery/**'
-      - 'examples/mobile-drafts.json'
-      - '.github/workflows/android.yml'
+    branches: [main]
   pull_request:
-    paths:
-      - 'android/**'
-      - 'mobile-core/**'
-      - 'crates/compute/**'
-      - 'crates/knowledge/**'
-      - 'crates/discovery/**'
-      - 'examples/mobile-drafts.json'
-      - '.github/workflows/android.yml'
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
