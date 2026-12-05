@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/llm-training.yml'
       - 'requirements-llm.txt'
+      - 'requirements-llm-3b.txt'
       - 'tools/train_llm.py'
       - 'tools/llm_benchmark.py'
       - 'tools/llm_review.py'
@@ -16,7 +17,11 @@ permissions:
 jobs:
   train:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        candidate: [reference-1.5b, candidate-3b]
     env:
       HF_HUB_DISABLE_XET: '1'
       HF_HUB_DISABLE_TELEMETRY: '1'
@@ -29,19 +34,28 @@ jobs:
       - name: Install pinned CPU training dependencies
         run: |
           python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install -r requirements-llm.txt
-      - name: Retrieve exact phase6 1.5B training artifact
+          if [ '${{ matrix.candidate }}' = 'candidate-3b' ]; then
+            python -m pip install -r requirements-llm-3b.txt
+          else
+            python -m pip install -r requirements-llm.txt
+          fi
+      - name: Retrieve exact phase7 1.5B training artifact
+        if: matrix.candidate == 'reference-1.5b'
         uses: actions/download-artifact@v4
         with:
-          name: nexus-llm-phase6-1.5b
-          run-id: 47537434646
+          name: nexus-llm-phase7-1.5b
+          run-id: 47540052595
           github-token: ${{ github.token }}
-          path: phase6-results
-      - name: Continue 1.5B LoRA on paired role extraction
-        run: python tools/train_llm.py --output llm-results --epochs 1 --device cpu --resume-adapter phase6-results/adapter --phase7
+          path: phase7-results
+      - name: Evaluate unchanged 1.5B reference
+        if: matrix.candidate == 'reference-1.5b'
+        run: python tools/train_llm.py --output llm-results --epochs 1 --device cpu --resume-adapter phase7-results/adapter --phase8 --reference-only
+      - name: Train separate 3B candidate
+        if: matrix.candidate == 'candidate-3b'
+        run: python tools/train_llm.py --output llm-results --epochs 1 --device cpu --phase8
       - name: Upload candidate adapter and evaluation
         uses: actions/upload-artifact@v4
         with:
-          name: nexus-llm-phase7-1.5b
+          name: nexus-llm-phase8-${{ matrix.candidate }}
           path: llm-results/
           retention-days: 30
