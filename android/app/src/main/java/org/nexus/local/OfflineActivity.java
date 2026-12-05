@@ -32,7 +32,7 @@ public final class OfflineActivity extends Activity {
     private LinearLayout root,results;
     private EditText query;
     private String pendingExport;
-    private static final int EXPORT=41, IMPORT=42;
+    private static final int EXPORT=41, IMPORT=42, BACKUP=43, RESTORE=44;
     private int pad;
     private LinearLayout frame;
     private boolean editing;
@@ -130,6 +130,38 @@ public final class OfflineActivity extends Activity {
     private EditText field(LinearLayout box,String hint,String value,int max){
         EditText e=new EditText(this);e.setHint(hint);e.setHintTextColor(MUTED);e.setTextColor(INK);e.setTextSize(16);e.setText(value);e.setFilters(new InputFilter[]{new InputFilter.LengthFilter(max)});e.setPadding(dp(14),dp(12),dp(14),dp(12));e.setBackground(surface(PANEL,8,LINE));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(0,dp(6),0,dp(8));box.addView(e,lp);return e;
     }
+    private void backupPicker(){
+        new AlertDialog.Builder(this).setTitle(tr("Export library backup","Exporter la bibliothèque"))
+            .setMessage(tr("This file contains your private drafts in readable, unencrypted JSON. Choose a trusted destination.","Ce fichier contient vos brouillons privés en JSON non chiffré. Choisissez un emplacement de confiance."))
+            .setNegativeButton(tr("Cancel","Annuler"),null)
+            .setPositiveButton(tr("Continue","Continuer"),(d,w)->{
+                Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE);
+                i.putExtra(Intent.EXTRA_TITLE,"nexus-drafts.json");startActivityForResult(i,BACKUP);
+            }).show();
+    }
+    private void backupResult(Intent data){
+        if(data==null||data.getData()==null)return;
+        try{
+            byte[] bytes=DraftBackup.encode(store.backup());
+            try(OutputStream out=getContentResolver().openOutputStream(data.getData(),"wt")){
+                if(out==null)throw new java.io.IOException("No output");out.write(bytes);
+            }
+            Toast.makeText(this,tr("Library exported","Bibliothèque sauvegardée"),Toast.LENGTH_SHORT).show();
+        }catch(Exception e){Toast.makeText(this,tr("Backup failed (4 MiB limit)","Échec de sauvegarde (limite de 4 Mio)"),Toast.LENGTH_LONG).show();}
+    }
+    private void restoreResult(Intent data){
+        if(data==null||data.getData()==null)return;
+        try(java.io.InputStream in=getContentResolver().openInputStream(data.getData())){
+            java.util.List<DraftBackup.Entry> entries=DraftBackup.decode(in);
+            new AlertDialog.Builder(this).setTitle(tr("Restore documents?","Restaurer les documents ?"))
+                .setMessage(entries.size()+tr(" entries. Existing drafts will not be overwritten; identical drafts are skipped."," entrées. Aucun brouillon existant ne sera écrasé ; les doublons seront ignorés."))
+                .setNegativeButton(tr("Cancel","Annuler"),null)
+                .setPositiveButton(tr("Restore","Restaurer"),(d,w)->{
+                    try{int added=store.restore(entries);home();Toast.makeText(this,added+tr(" drafts restored"," brouillons restaurés"),Toast.LENGTH_LONG).show();}
+                    catch(RuntimeException e){diagnostic("Restore backup",e);Toast.makeText(this,tr("Restore failed; no changes committed","Restauration échouée ; aucune modification enregistrée"),Toast.LENGTH_LONG).show();}
+                }).show();
+        }catch(Exception e){Toast.makeText(this,tr("Invalid or oversized backup","Sauvegarde invalide ou trop volumineuse"),Toast.LENGTH_LONG).show();}
+    }
     private void importText(){
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("text/plain").addCategory(Intent.CATEGORY_OPENABLE);
         startActivityForResult(i,IMPORT);
@@ -155,7 +187,11 @@ public final class OfflineActivity extends Activity {
         query.setOnEditorActionListener((v,id,event)->{if(id==EditorInfo.IME_ACTION_SEARCH){refresh();((InputMethodManager)getSystemService(Context.INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(query.getWindowToken(),0);return true;}return false;});
         button(root,tr("Search","Rechercher"),this::refresh);
         results=new LinearLayout(this);results.setOrientation(LinearLayout.VERTICAL);root.addView(results);
-        refresh();navigation();
+        refresh();
+        label(root,tr("Library care","Gestion de la bibliothèque"),18,INK,true);
+        button(root,tr("Back up documents","Sauvegarder les documents"),this::backupPicker);
+        button(root,tr("Restore a backup","Restaurer une sauvegarde"),()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),RESTORE));
+        navigation();
     }
     private void refresh(){
         lastQuery=query.getText().toString();
@@ -234,6 +270,7 @@ public final class OfflineActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==BACKUP||request==RESTORE){if(result==RESULT_OK){if(request==BACKUP)backupResult(data);else restoreResult(data);}return;}
         if(request==IMPORT){
             if(result==RESULT_OK&&data!=null&&data.getData()!=null){
                 try(java.io.InputStream in=getContentResolver().openInputStream(data.getData())){

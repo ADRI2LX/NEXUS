@@ -226,3 +226,6 @@ The web and Android interfaces adopt a warm editorial design: paper and charcoal
 
 ## v0.49: reliable mobile editing
 The Android editor restores bounded unsaved text and title after activity recreation using Android saved instance state. Back and cancel prompt before discarding changes; imported unsaved text is also protected. Library search is preserved across screen recreation. The existing database schema is unchanged. This is lifecycle recovery, not guaranteed recovery after force-stop or device failure. Export/share continue to use saved drafts only. Robolectric regression coverage includes editor recreation and database lookup.
+
+## v0.50: mobile library backups
+Android can export its private unsigned draft library as a versioned JSON file (up to 4 MiB), and restore it through the document picker after explicit confirmation. Restoration validates the complete input, skips identical title/body pairs and inserts new drafts in a single transaction without overwriting existing documents. Backup files are unencrypted and must be stored securely. This is not the signed Rust bundle format. Large libraries beyond the limit require individual export. File picker operations remain synchronous and need physical-device performance tests.

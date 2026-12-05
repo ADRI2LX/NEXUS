@@ -57,5 +57,36 @@ final class DraftStore extends SQLiteOpenHelper {
         }
         return results;
     }
+    List<DraftBackup.Entry> backup(){
+        List<DraftBackup.Entry> rows=new ArrayList<>();
+        long bytes=0;
+        try(Cursor c=getReadableDatabase().rawQuery("SELECT title,body FROM drafts ORDER BY id",null)){
+            while(c.moveToNext()){
+                String title=c.getString(0),body=c.getString(1);
+                bytes+=title.getBytes(java.nio.charset.StandardCharsets.UTF_8).length+body.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+                if(bytes>DraftBackup.MAX_BYTES||rows.size()>=LIMIT)throw new IllegalStateException("Backup exceeds limit");
+                rows.add(new DraftBackup.Entry(title,body));
+            }
+        }
+        return rows;
+    }
+    int restore(List<DraftBackup.Entry> entries){
+        if(entries.size()>LIMIT)throw new IllegalArgumentException("Too many drafts");
+        SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
+        try{
+            int count;
+            try(Cursor c=db.rawQuery("SELECT count(*) FROM drafts",null)){c.moveToFirst();count=c.getInt(0);}
+            int added=0;
+            for(DraftBackup.Entry e:entries){
+                try(Cursor c=db.rawQuery("SELECT 1 FROM drafts WHERE title=? AND body=? LIMIT 1",new String[]{e.title,e.body})){
+                    if(c.moveToFirst())continue;
+                }
+                if(count+added>=LIMIT)throw new IllegalStateException("Draft limit reached");
+                ContentValues v=new ContentValues();v.put("title",e.title);v.put("body",e.body);v.put("updated",System.currentTimeMillis());
+                db.insertOrThrow("drafts",null,v);added++;
+            }
+            db.setTransactionSuccessful();return added;
+        }finally{db.endTransaction();}
+    }
     void remove(long id){getWritableDatabase().delete("drafts","id=?",new String[]{Long.toString(id)});}
 }
