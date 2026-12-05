@@ -68,9 +68,15 @@ pub fn serve_selection(listener:TcpListener,source:&crate::history::History,head
     }
     Ok(())
 }
+#[derive(serde::Serialize)]
+pub struct SelectionReport{
+    pub imported:usize,
+    pub objects:crate::network::TransferStats,
+    pub revisions:crate::network::TransferStats,
+}
 /// Download into a fresh staging library, audit it, then import signed revisions.
 /// No old staging contents can accidentally enter the destination.
-pub fn pull_selection(addr:SocketAddr,name:&str,dest:&crate::history::History,ca:&Path,cert:&Path,private_key:&Path)->io::Result<usize>{
+pub fn pull_selection(addr:SocketAddr,name:&str,dest:&crate::history::History,ca:&Path,cert:&Path,private_key:&Path)->io::Result<SelectionReport>{
     use std::io::{Read,Write};
     let temp=tempfile::tempdir()?;
     let stage=crate::history::History{objects:temp.path().join("objects"),revisions:temp.path().join("revisions")};
@@ -82,9 +88,9 @@ pub fn pull_selection(addr:SocketAddr,name:&str,dest:&crate::history::History,ca
     stream.write_all(LIBRARY_MAGIC)?;stream.flush()?;
     let mut magic=[0;8];stream.read_exact(&mut magic)?;
     if &magic!=LIBRARY_MAGIC{return Err(crate::invalid("unknown library protocol"));}
-    pull_protocol(&mut stream,&stage.objects)?;
-    pull_protocol(&mut stream,&stage.revisions)?;
+    let objects=crate::network::pull_reusing(&mut stream,&stage.objects,&dest.objects)?;
+    let revisions=crate::network::pull_reusing(&mut stream,&stage.revisions,&dest.revisions)?;
     let audit=crate::audit::inspect(&stage)?;
     if !audit.issues.is_empty()||audit.orphan_objects!=0||audit.revisions==0{return Err(crate::invalid("received library failed audit"));}
-    dest.import(&stage)
+    Ok(SelectionReport{imported:dest.import(&stage)?,objects,revisions})
 }

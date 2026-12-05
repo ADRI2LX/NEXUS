@@ -45,7 +45,9 @@ fn main()->io::Result<()>{
             nexus::secure_network::serve_selection(TcpListener::bind(addr(ip)?)?,&source,heads,Path::new(ca),Path::new(cert),Path::new(key))?;
         },
         [_,cmd,root,ip,name,ca,cert,key] if cmd=="pull-selection-tls"=>{
-            println!("Imported {} revisions",nexus::secure_network::pull_selection(addr(ip)?,name,&history(root)?,Path::new(ca),Path::new(cert),Path::new(key))?);
+            let report=nexus::secure_network::pull_selection(addr(ip)?,name,&history(root)?,Path::new(ca),Path::new(cert),Path::new(key))?;
+            println!("Imported {} revisions",report.imported);
+            json(&report)?;
         },
         [_,cmd,file] if cmd=="preview-mobile"=>json(&nexus::mobile::preview(Path::new(file))?)?,
         [_,cmd,root,key,file] if cmd=="import-mobile"=>json(&nexus::mobile::import(&history(root)?,&nexus::keyvault::load_interactive(Path::new(key))?,Path::new(file))?)?,

@@ -1,4 +1,5 @@
 """Mutual TLS smoke test with ephemeral certificates, local sockets only."""
+import json
 import pathlib
 import socket
 import ssl
@@ -74,8 +75,16 @@ def main(binary):
                     except OSError:time.sleep(0.1)
                 else:raise RuntimeError("Selection server not listening")
                 assert run("pull-selection-tls","received",address,"wrong.invalid","ca.pem","client.pem","client.key",check=False).returncode!=0
-                assert "Imported 2 revisions" in run("pull-selection-tls","received",address,"localhost","ca.pem","client.pem","client.key").stdout
-                assert "Imported 0 revisions" in run("pull-selection-tls","received",address,"localhost","ca.pem","client.pem","client.key").stdout
+                first=run("pull-selection-tls","received",address,"localhost","ca.pem","client.pem","client.key").stdout
+                assert "Imported 2 revisions" in first
+                report=json.loads(first.split("\n",1)[1])
+                assert report["objects"]["downloaded"]==2 and report["revisions"]["downloaded"]==2
+                second=run("pull-selection-tls","received",address,"localhost","ca.pem","client.pem","client.key").stdout
+                assert "Imported 0 revisions" in second
+                report=json.loads(second.split("\n",1)[1])
+                for category in ("objects","revisions"):
+                    assert report[category]["downloaded"]==0 and report[category]["downloaded_bytes"]==0
+                    assert report[category]["reused"]==2
                 assert run("read-document","received",private,check=False).returncode!=0
                 assert run("read-document","received",parent).returncode==0
                 assert run("read-document","received",selected).returncode==0

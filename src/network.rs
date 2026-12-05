@@ -62,6 +62,42 @@ pub fn pull(addr: SocketAddr, root: &Path) -> io::Result<usize> {
     configure(&s)?;
     pull_protocol(&mut s,root)
 }
+#[derive(Default,serde::Serialize)]
+pub struct TransferStats{
+    pub downloaded:usize,
+    pub reused:usize,
+    pub downloaded_bytes:u64,
+    pub reused_bytes:u64,
+}
+/// Reuse only locally verified objects announced by this peer. The staging
+/// directory must be fresh; unrelated local objects never enter it.
+pub(crate) fn pull_reusing<S:Read+Write>(s:&mut S,stage:&Path,local:&Path)->io::Result<TransferStats>{
+    std::fs::create_dir_all(stage)?;
+    s.write_all(MAGIC)?;s.flush()?;
+    let ids:Vec<String>=serde_json::from_slice(&recv(s,MAX_IDS*68+2)?).map_err(io::Error::other)?;
+    let unique:BTreeSet<_>=ids.iter().collect();
+    if ids.len()>MAX_IDS||unique.len()!=ids.len()||ids.iter().any(|id|!valid_id(id)){return Err(invalid("invalid inventory"));}
+    let mut stats=TransferStats::default();
+    let mut remaining=SESSION_BYTES;
+    for id in ids{
+        let (data,reused)=match std::fs::symlink_metadata(local.join(&id)){
+            Ok(_)=>(get(local,&id)?,true),
+            Err(e) if e.kind()==io::ErrorKind::NotFound=>{
+                send(s,id.as_bytes())?;
+                let data=recv(s,MAX_OBJECT_BYTES.min(remaining as usize))?;
+                if blake3::hash(&data).to_hex().as_str()!=id{return Err(invalid("peer sent corrupt object"));}
+                (data,false)
+            },
+            Err(e)=>return Err(e),
+        };
+        debit(&mut remaining,data.len())?;
+        put(stage,&data)?;
+        if reused{stats.reused+=1;stats.reused_bytes+=data.len() as u64;}
+        else{stats.downloaded+=1;stats.downloaded_bytes+=data.len() as u64;}
+    }
+    send(s,&[])?;
+    Ok(stats)
+}
 pub(crate) fn pull_protocol<S:Read+Write>(s:&mut S,root:&Path)->io::Result<usize>{
     std::fs::create_dir_all(root)?;
     let local: BTreeSet<_> = list(root)?.into_iter().collect();
@@ -117,6 +153,24 @@ mod tests {
         send(&mut client,id.as_bytes()).unwrap();
         assert!(recv(&mut client,1024).is_err());
         worker.join().unwrap();
+    }
+    #[test]
+    fn selection_reuses_only_announced_objects(){
+        let t=tempfile::tempdir().unwrap();
+        let src=t.path().join("source");let local=t.path().join("local");let stage=t.path().join("stage");
+        let shared=put(&src,b"shared").unwrap();
+        let fresh=put(&src,b"new").unwrap();
+        put(&local,b"shared").unwrap();
+        let private=put(&local,b"private").unwrap();
+        let listener=TcpListener::bind("127.0.0.1:0").unwrap();let addr=listener.local_addr().unwrap();
+        let worker=std::thread::spawn(move||serve_session(listener.accept().unwrap().0,&src).unwrap());
+        let mut socket=TcpStream::connect(addr).unwrap();configure(&socket).unwrap();
+        let stats=pull_reusing(&mut socket,&stage,&local).unwrap();
+        worker.join().unwrap();
+        assert_eq!(stats.downloaded,1);assert_eq!(stats.reused,1);
+        assert_eq!(stats.downloaded_bytes,3);assert_eq!(stats.reused_bytes,6);
+        assert_eq!(get(&stage,&shared).unwrap(),b"shared");assert_eq!(get(&stage,&fresh).unwrap(),b"new");
+        assert!(!stage.join(private).exists());
     }
     #[test]
     fn loopback_incremental() {
