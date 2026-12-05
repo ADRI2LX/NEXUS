@@ -8,6 +8,7 @@ pub mod vector;
 pub mod keyvault;
 pub mod graph;
 pub mod library;
+pub mod library_vault;
 pub mod reader;
 pub mod attachments;
 pub mod claims;

@@ -1,0 +1,281 @@
+//! Bounded, authenticated complete signed-history snapshot.
+//! No plaintext archive on disk. Restore is explicit and uses a new directory.
+use crate::{backup, invalid, valid_id, get, put, history::History, knowledge::SignedRevision};
+use serde::{Deserialize,Serialize};
+use std::{collections::{BTreeMap,BTreeSet,VecDeque},fs,io::{self,Read,Write},path::{Path,PathBuf}};
+use zeroize::Zeroizing;
+
+const MAGIC:&[u8;8]=b"NXLIB001";
+const MAX_ENTRIES:usize=8192;
+const MAX_REVISION:usize=512*1024;
+const MAX_EDGES:usize=65536;
+const MAX_ATTACHMENT_WORK:usize=256*1024*1024;
+#[derive(Debug,Serialize,PartialEq,Eq)]
+pub struct Report{
+    pub objects:usize,pub revisions:usize,pub attachment_revisions:usize,
+    pub payload_bytes:usize,pub integrity_verified:bool,pub ancestry_complete:bool,
+}
+type Entries<'a>=BTreeMap<&'a str,&'a [u8]>;
+struct Snapshot<'a>{objects:Entries<'a>,revisions:Entries<'a>}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Manifest{format:String,length:u64,digest:String,chunks:Vec<String>}
+
+fn take<'a>(input:&mut &'a [u8],n:usize)->io::Result<&'a [u8]>{
+    if n>input.len(){return Err(invalid("truncated library snapshot"));}
+    let (part,rest)=input.split_at(n);*input=rest;Ok(part)
+}
+fn parse(mut data:&[u8])->io::Result<Snapshot<'_>>{
+    if data.len()>backup::MAX_BYTES || take(&mut data,8)?!=MAGIC{return Err(invalid("invalid library snapshot"));}
+    let count=u32::from_be_bytes(take(&mut data,4)?.try_into().unwrap()) as usize;
+    if count>MAX_ENTRIES{return Err(invalid("too many library entries"));}
+    let mut result=Snapshot{objects:BTreeMap::new(),revisions:BTreeMap::new()};
+    for _ in 0..count{
+        let kind=take(&mut data,1)?[0];
+        let id=std::str::from_utf8(take(&mut data,64)?).map_err(io::Error::other)?;
+        if !valid_id(id){return Err(invalid("invalid entry ID"));}
+        let length=u32::from_be_bytes(take(&mut data,4)?.try_into().unwrap()) as usize;
+        if length>crate::MAX_OBJECT_BYTES || (kind==1 && length>MAX_REVISION){return Err(invalid("entry too large"));}
+        let bytes=take(&mut data,length)?;
+        if blake3::hash(bytes).to_hex().as_str()!=id{return Err(invalid("entry digest mismatch"));}
+        let entries=match kind{0=>&mut result.objects,1=>&mut result.revisions,_=>return Err(invalid("unknown entry kind"))};
+        if entries.insert(id,bytes).is_some(){return Err(invalid("duplicate entry"));}
+    }
+    if !data.is_empty(){return Err(invalid("trailing snapshot data"));}
+    Ok(result)
+}
+
+fn validate(snapshot:&Snapshot<'_>,payload_bytes:usize)->io::Result<Report>{
+    let mut remaining=BTreeMap::<&str,usize>::new();
+    let mut children=BTreeMap::<&str,Vec<&str>>::new();
+    let mut edges=0usize;
+    let mut attachment_revisions=0;
+    let mut attachment_work=0usize;
+    let mut verified_attachments=BTreeSet::new();
+    for (&id,&bytes) in &snapshot.revisions{
+        let signed:SignedRevision=serde_json::from_slice(bytes).map_err(io::Error::other)?;
+        if !signed.verify()||signed.id()!=id{return Err(invalid("invalid revision signature or ID"));}
+        let rev=&signed.revision;
+        let object=snapshot.objects.get(rev.object.as_str()).ok_or_else(||invalid("missing revision object"))?;
+        if crate::attachments::is_attachment(rev){
+            attachment_revisions+=1;
+            if verified_attachments.insert(rev.object.clone()){
+                let m:Manifest=serde_json::from_slice(object).map_err(io::Error::other)?;
+                if m.format!="nexus-chunks-v1" || m.chunks.len()>crate::chunks::MAX_CHUNKS
+                    || !valid_id(&m.digest) || m.length.div_ceil(crate::chunks::CHUNK_BYTES as u64)!=m.chunks.len() as u64
+                    || m.length>MAX_ATTACHMENT_WORK as u64 {return Err(invalid("invalid or oversized attachment manifest"));}
+                attachment_work=attachment_work.checked_add(m.length as usize).ok_or_else(||invalid("attachment work overflow"))?;
+                if attachment_work>MAX_ATTACHMENT_WORK{return Err(invalid("attachment verification work exceeds limit"));}
+                let mut left=m.length;let mut hash=blake3::Hasher::new();
+                for chunk in m.chunks{
+                    let data=snapshot.objects.get(chunk.as_str()).ok_or_else(||invalid("missing attachment chunk"))?;
+                    let expected=left.min(crate::chunks::CHUNK_BYTES as u64);
+                    if data.len() as u64!=expected{return Err(invalid("attachment chunk length mismatch"));}
+                    left-=expected;hash.update(data);
+                }
+                if left!=0||hash.finalize().to_hex().as_str()!=m.digest{return Err(invalid("attachment digest mismatch"));}
+            }
+        }
+        edges=edges.checked_add(rev.parents.len()).ok_or_else(||invalid("edge overflow"))?;
+        if edges>MAX_EDGES{return Err(invalid("history edge limit"));}
+        remaining.insert(id,rev.parents.len());
+        for parent in &rev.parents{
+            let (&canonical,_)=snapshot.revisions.get_key_value(parent.as_str()).ok_or_else(||invalid("missing parent revision"))?;
+            children.entry(canonical).or_default().push(id);
+        }
+    }
+    let mut ready:VecDeque<_>=remaining.iter().filter_map(|(&id,&n)|if n==0{Some(id)}else{None}).collect();
+    let mut visited=0;
+    while let Some(id)=ready.pop_front(){
+        visited+=1;
+        if let Some(list)=children.get(id){
+            for child in list{
+                let n=remaining.get_mut(child).ok_or_else(||invalid("invalid graph"))?;
+                *n-=1;if *n==0{ready.push_back(child);}
+            }
+        }
+    }
+    if visited!=snapshot.revisions.len(){return Err(invalid("cyclic revision history"));}
+    Ok(Report{objects:snapshot.objects.len(),revisions:snapshot.revisions.len(),attachment_revisions,payload_bytes,
+        integrity_verified:true,ancestry_complete:true})
+}
+
+fn ids(root:&Path)->io::Result<Vec<String>>{
+    if !fs::symlink_metadata(root)?.is_dir(){return Err(invalid("library directory required"));}
+    let mut ids=Vec::new();
+    for item in fs::read_dir(root)?{
+        let item=item?;
+        let id=item.file_name().into_string().map_err(|_|invalid("invalid library filename"))?;
+        if !valid_id(&id)||!item.file_type()?.is_file(){return Err(invalid("unexpected library entry; stop writers before snapshot"));}
+        if ids.len()>=MAX_ENTRIES{return Err(invalid("too many library entries"));}
+        ids.push(id);
+    }
+    ids.sort();Ok(ids)
+}
+fn collect(h:&History)->io::Result<Zeroizing<Vec<u8>>>{
+    let groups=[ids(&h.objects)?,ids(&h.revisions)?];
+    let count=groups[0].len()+groups[1].len();
+    if count>MAX_ENTRIES{return Err(invalid("too many library entries"));}
+    let mut out=Zeroizing::new(MAGIC.to_vec());
+    out.extend((count as u32).to_be_bytes());
+    for (kind,(root,entries)) in [&h.objects,&h.revisions].into_iter().zip(groups.iter()).enumerate(){
+        for id in entries{
+            let meta=fs::symlink_metadata(root.join(id))?;
+            let limit=if kind==1{MAX_REVISION}else{crate::MAX_OBJECT_BYTES};
+            if meta.len()>limit as u64 || meta.len()>backup::MAX_BYTES.saturating_sub(out.len()+69) as u64{
+                return Err(invalid("library snapshot exceeds size limit"));
+            }
+            let bytes=Zeroizing::new(get(root,id)?);
+            if bytes.len()>limit || out.len()+69+bytes.len()>backup::MAX_BYTES{return Err(invalid("library snapshot exceeds size limit"));}
+            out.push(kind as u8);out.extend(id.as_bytes());out.extend((bytes.len() as u32).to_be_bytes());out.extend(&*bytes);
+        }
+    }
+    if ids(&h.objects)?!=groups[0]||ids(&h.revisions)?!=groups[1]{return Err(invalid("library changed during snapshot"));}
+    validate(&parse(&out)?,out.len())?;
+    Ok(out)
+}
+fn root_history(root:&Path)->io::Result<History>{
+    if !fs::symlink_metadata(root)?.is_dir(){return Err(invalid("library root must be a directory"));}
+    let h=History{objects:root.join("objects"),revisions:root.join("revisions")};
+    for path in [&h.objects,&h.revisions]{
+        if !fs::symlink_metadata(path)?.is_dir(){return Err(invalid("library subdirectory required"));}
+    }
+    Ok(h)
+}
+fn parent(path:&Path)->&Path{path.parent().filter(|p|!p.as_os_str().is_empty()).unwrap_or(Path::new("."))}
+fn new_path(path:&Path)->io::Result<PathBuf>{
+    let name=path.file_name().ok_or_else(||invalid("destination must have a filename"))?;
+    let target=fs::canonicalize(parent(path))?.join(name);
+    match fs::symlink_metadata(&target){
+        Err(e) if e.kind()==io::ErrorKind::NotFound=>Ok(target),
+        Err(e)=>Err(e),
+        Ok(_)=>Err(io::Error::new(io::ErrorKind::AlreadyExists,"destination already exists")),
+    }
+}
+fn read_envelope(path:&Path)->io::Result<Vec<u8>>{
+    let meta=fs::symlink_metadata(path)?;
+    if !meta.is_file()||meta.len()>backup::MAX_ENVELOPE_BYTES as u64{return Err(invalid("invalid library vault file"));}
+    let mut bytes=Vec::new();
+    fs::File::open(path)?.take(backup::MAX_ENVELOPE_BYTES as u64+1).read_to_end(&mut bytes)?;
+    if bytes.len()>backup::MAX_ENVELOPE_BYTES{return Err(invalid("library vault exceeds limit"));}
+    Ok(bytes)
+}
+pub fn create(root:&Path,target:&Path,password:&[u8])->io::Result<Report>{
+    let h=root_history(root)?;
+    let target=new_path(target)?;
+    if target.starts_with(fs::canonicalize(root)?){return Err(invalid("vault must be outside source library"));}
+    let payload=collect(&h)?;
+    let report=validate(&parse(&payload)?,payload.len())?;
+    let ciphertext=backup::seal(&payload,password)?;
+    if *backup::open(&ciphertext,password)?!=*payload{return Err(invalid("vault verification failed"));}
+    let mut file=tempfile::NamedTempFile::new_in(parent(&target))?;
+    file.write_all(&ciphertext)?;file.as_file().sync_all()?;
+    file.persist_noclobber(&target).map_err(|e|e.error)?;
+    Ok(report)
+}
+pub fn verify(path:&Path,password:&[u8])->io::Result<Report>{
+    let payload=backup::open(&read_envelope(path)?,password)?;
+    validate(&parse(&payload)?,payload.len())
+}
+pub fn restore(path:&Path,target:&Path,password:&[u8])->io::Result<Report>{
+    let target=new_path(target)?;
+    let payload=backup::open(&read_envelope(path)?,password)?;
+    let snapshot=parse(&payload)?;
+    let report=validate(&snapshot,payload.len())?;
+    // Exclusive reservation; never rename over an existing empty directory.
+    let mut builder=fs::DirBuilder::new();
+    #[cfg(unix)] { use std::os::unix::fs::DirBuilderExt;builder.mode(0o700); }
+    builder.create(&target)?;
+    let result=(||->io::Result<()>{
+        let objects=target.join("objects");let revisions=target.join("revisions");
+        builder.create(&objects)?;builder.create(&revisions)?;
+        for (root,entries) in [(&objects,&snapshot.objects),(&revisions,&snapshot.revisions)]{
+            for (&id,&bytes) in entries{
+                if put(root,bytes)?!=id{return Err(invalid("restored ID mismatch"));}
+            }
+        }
+        let h=History{objects,revisions};
+        let audit=crate::audit::inspect(&h)?;
+        if !audit.issues.is_empty()||audit.objects!=report.objects||audit.revisions!=report.revisions{
+            return Err(invalid("restored library audit failed"));
+        }
+        Ok(())
+    })();
+    if let Err(e)=result{let _=fs::remove_dir_all(&target);return Err(e);}
+    Ok(report)
+}
+pub fn interactive(action:&str,source:&Path,target:Option<&Path>)->io::Result<Report>{
+    let password=Zeroizing::new(rpassword::prompt_password("Library vault passphrase: ")?);
+    match action{
+        "create"=>{
+            let confirm=Zeroizing::new(rpassword::prompt_password("Confirm passphrase: ")?);
+            if *password!=*confirm{return Err(invalid("passphrases differ"));}
+            create(source,target.ok_or_else(||invalid("missing vault output"))?,password.as_bytes())
+        },
+        "verify"=>verify(source,password.as_bytes()),
+        "restore"=>restore(source,target.ok_or_else(||invalid("missing restore output"))?,password.as_bytes()),
+        _=>Err(invalid("unknown library vault action")),
+    }
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    use crate::{knowledge::Revision,attachments};
+    use ed25519_dalek::SigningKey;
+    const PASS:&[u8]=b"fixture library vault password";
+    fn library(root:&Path)->History{
+        let h=History{objects:root.join("objects"),revisions:root.join("revisions")};
+        fs::create_dir_all(&h.objects).unwrap();fs::create_dir_all(&h.revisions).unwrap();h
+    }
+    fn publish(h:&History,key:&SigningKey,text:&str,parents:Vec<String>)->String{
+        let object=put(&h.objects,text.as_bytes()).unwrap();
+        h.append(&SignedRevision::sign(Revision{title:text.into(),object,parents,sources:vec!["https://example.org/evidence".into()]},key)).unwrap()
+    }
+    #[test]
+    fn exact_history_attachment_and_orphan_roundtrip(){
+        let t=tempfile::tempdir().unwrap();let root=t.path().join("library");let h=library(&root);
+        let key=SigningKey::from_bytes(&[33;32]);let first=publish(&h,&key,"private science marker",vec![]);
+        let file=t.path().join("file");fs::write(&file,b"attachment bytes").unwrap();
+        let second=attachments::publish(&h,&key,"attachment".into(),&file,vec![first.clone()]).unwrap();
+        let orphan=put(&h.objects,b"orphan bytes").unwrap();
+        let vault=t.path().join("vault.nxl");let destination=t.path().join("restored");
+        let report=create(&root,&vault,PASS).unwrap();
+        assert_eq!(report.revisions,2);assert_eq!(report.attachment_revisions,1);
+        assert_eq!(verify(&vault,PASS).unwrap(),report);
+        assert!(!fs::read(&vault).unwrap().windows(22).any(|w|w==b"private science marker"));
+        assert!(create(&root,&vault,PASS).is_err());
+        assert_eq!(restore(&vault,&destination,PASS).unwrap(),report);
+        let restored=root_history(&destination).unwrap();
+        assert_eq!(get(&restored.revisions,&first).unwrap(),get(&h.revisions,&first).unwrap());
+        assert_eq!(get(&restored.revisions,&second).unwrap(),get(&h.revisions,&second).unwrap());
+        assert_eq!(get(&restored.objects,&orphan).unwrap(),b"orphan bytes");
+        assert!(restored.ancestors(&second).unwrap().contains(&first));
+        assert!(restore(&vault,&destination,PASS).is_err());
+        let output=t.path().join("extracted");attachments::extract(&restored,&second,&output).unwrap();
+        assert_eq!(fs::read(output).unwrap(),b"attachment bytes");
+    }
+    #[test]
+    fn invalid_history_and_ciphertext_never_restore(){
+        let t=tempfile::tempdir().unwrap();let root=t.path().join("library");let h=library(&root);
+        let key=SigningKey::from_bytes(&[34;32]);let first=publish(&h,&key,"first",vec![]);
+        let second=publish(&h,&key,"second",vec![first.clone()]);
+        let vault=t.path().join("vault");create(&root,&vault,PASS).unwrap();
+        let dest=t.path().join("dest");assert!(restore(&vault,&dest,b"wrong password fixture").is_err());assert!(!dest.exists());
+        let mut data=fs::read(&vault).unwrap();let last=data.len()-1;data[last]^=1;fs::write(&vault,data).unwrap();
+        assert!(restore(&vault,&dest,PASS).is_err());assert!(!dest.exists());
+        fs::remove_file(h.revisions.join(first)).unwrap();
+        assert!(h.read(&second).is_ok());
+        let bad=t.path().join("bad");assert!(create(&root,&bad,PASS).is_err());assert!(!bad.exists());
+    }
+    #[test]
+    fn rejects_duplicate_trailing_and_corrupt_entries(){
+        let bytes=b"data";let id=blake3::hash(bytes).to_hex().to_string();
+        let mut data=MAGIC.to_vec();data.extend(2u32.to_be_bytes());
+        for _ in 0..2{data.push(0);data.extend(id.as_bytes());data.extend(4u32.to_be_bytes());data.extend(bytes);}
+        assert!(parse(&data).is_err());
+        data[8..12].copy_from_slice(&1u32.to_be_bytes());assert!(parse(&data).is_err());
+        data.truncate(12+69+4);assert!(parse(&data).is_ok());
+        let last=data.len()-1;data[last]^=1;assert!(parse(&data).is_err());
+    }
+}
