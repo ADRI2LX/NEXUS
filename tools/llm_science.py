@@ -100,3 +100,14 @@ def review(before,after):
         if a["unknown_citation"]:reasons.append(name+" unknown citation")
     if len(regressions)!=7:raise ValueError("missing document regressions")
     return {"format":"nexus-llm-science-review-v1","eligible_for_further_review":not reasons,"reasons":reasons,"regressions":regressions,"production_eligible":False,"activated":False}
+
+
+def document_manifest(counts,loaded):
+    """Use only the SHA-256 field, never the internal deduplication sets."""
+    if len(counts)!=3 or len(loaded)!=3:raise ValueError("invalid document splits")
+    report={}
+    for name,n,(rows,keys,digest) in zip(("train","validation","heldout"),counts,loaded):
+        if type(n) is not int or not 0<n<=len(rows) or not isinstance(digest,str) or not re.fullmatch(r"[0-9a-f]{64}",digest):
+            raise ValueError("invalid document digest or count")
+        report[name]={"samples":n,"sha256":digest}
+    return report

@@ -134,6 +134,12 @@ def run(data,out,epochs,device,resume=None,phase2=False,phase3=False,phase4=Fals
     learning_rate=3e-5 if phase7 or phase9 else 5e-5 if phase4 or phase6 else 1e-4
     optimizer=torch.optim.AdamW([p for p in model.parameters() if p.requires_grad],lr=learning_rate,weight_decay=0.01)
     trace=[];started=time.monotonic()
+    if phase9:
+        from llm_recovery import save_checkpoint
+    def recover():
+        if phase9:
+            save_checkpoint(model,out/"recovery",len(trace),model_name,revision)
+
     for epoch in range(0 if reference_only else epochs):
         model.train()
         order=list(range(len(encoded[0])));random.Random(42+epoch).shuffle(order)
@@ -147,6 +153,8 @@ def run(data,out,epochs,device,resume=None,phase2=False,phase3=False,phase4=Fals
             optimizer.step()
             trace.append(float(loss.item()))
             if len(trace)%20==0:print(f"training step {len(trace)} loss {trace[-1]:.5f}",flush=True)
+            if phase9 and len(trace)%80==0:recover()
+    if phase9 and len(trace)%80:recover()
     if reference_only:after=before
     else:
         after={"validation":evaluate(encoded[1]),"heldout":evaluate(encoded[2])}
@@ -169,14 +177,17 @@ def run(data,out,epochs,device,resume=None,phase2=False,phase3=False,phase4=Fals
         from llm_review import review
         report["candidate_review"]=review(before,after)
     if science:
-        report["document_datasets"]={name:{"samples":n,"sha256":entry[1]} for name,n,entry in zip(("train","validation","heldout"),doc_counts,loaded)}
+        report["document_datasets"]=llm_science.document_manifest(doc_counts,loaded)
         report["science_datasets"]={name:{"samples":len(cases),"manifest_sha256":digest} for name,(cases,digest) in science.items()}
         report["combined_training_samples"]=len(loaded[0][0])
         report["combined_validation_samples"]=len(loaded[1][0])
         report.pop("datasets")
         report["candidate_review"]=llm_science.review(before,after)
-    (out/"report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2,allow_nan=False),encoding="utf-8")
-    print(json.dumps(report,ensure_ascii=False,indent=2,allow_nan=False),flush=True)
+    serialized=json.dumps(report,ensure_ascii=False,indent=2,allow_nan=False)
+    pending=out/"report.json.tmp"
+    pending.write_text(serialized,encoding="utf-8")
+    pending.replace(out/"report.json")
+    print(serialized,flush=True)
 
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)

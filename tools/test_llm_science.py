@@ -1,6 +1,9 @@
 import unittest
 from pathlib import Path
-from llm_science import reference,score,load,TASKS,review
+from llm_science import reference,score,load,TASKS,review,document_manifest
+import json
+import tempfile
+from llm_recovery import save_checkpoint
 
 class ScienceTests(unittest.TestCase):
     def test_references(self):
@@ -30,3 +33,36 @@ class ScienceTests(unittest.TestCase):
         self.assertFalse(review(before,after)["activated"])
         science["by_task"]["speed"]["pass"]=2
         self.assertFalse(review(before,after)["eligible_for_further_review"])
+
+    def test_document_manifest_serializes(self):
+        from train_llm import load as load_documents
+        data=Path(__file__).resolve().parent.parent/"examples"/"llm"
+        loaded=[load_documents(data/f"{name}.jsonl") for name in ("phase7-train","phase7-validation","heldout")]
+        counts=[len(x[0]) for x in loaded]
+        manifest=document_manifest(counts,loaded)
+        self.assertEqual(json.loads(json.dumps(manifest))["train"]["sha256"],loaded[0][2])
+        self.assertEqual(manifest["train"]["samples"],272)
+        wrong=list(loaded)
+        wrong[0]=(loaded[0][0],loaded[0][1],loaded[0][1])
+        with self.assertRaises(ValueError):document_manifest(counts,wrong)
+
+    def test_recovery_atomic(self):
+        class FakeModel:
+            def save_pretrained(self,path,safe_serialization):
+                path.mkdir()
+                (path/"adapter_config.json").write_text("{}")
+                (path/"adapter_model.safetensors").write_bytes(b"test-only")
+        with tempfile.TemporaryDirectory() as temp:
+            target=save_checkpoint(FakeModel(),Path(temp),80,"test","revision")
+            manifest=json.loads((target/"recovery.json").read_text())
+            self.assertEqual(manifest["step"],80)
+            self.assertFalse(manifest["evaluation_complete"])
+            self.assertFalse(manifest["optimizer_saved"])
+            self.assertFalse(manifest["activated"])
+            self.assertEqual(len(manifest["adapter_sha256"]["adapter_model.safetensors"]),64)
+            with self.assertRaises(FileExistsError):save_checkpoint(FakeModel(),Path(temp),80,"test","revision")
+            class Broken:
+                def save_pretrained(self,path,safe_serialization):raise RuntimeError("simulated error")
+            with self.assertRaises(RuntimeError):save_checkpoint(Broken(),Path(temp),160,"test","revision")
+            self.assertFalse((Path(temp)/"step-000160").exists())
+            self.assertEqual(list(Path(temp).iterdir()),[target])
