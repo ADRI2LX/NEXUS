@@ -37,6 +37,22 @@ def approve(root,ident,train,test,min_samples=100,min_accuracy=0.8):
 
 def classify(root,text):
     if not isinstance(text,str) or not text.strip() or len(text)>learning.MAX_TEXT:raise ValueError("invalid input")
+    active=registry.active(root)
+    if active and "controlled_review_sha256" in active:
+        # The controlled registry is authoritative once selected. Never fall
+        # back to an older approval if its review is missing or corrupted.
+        import controlled_learning
+        report=active["review"]
+        ident=active["id"]
+        if active.get("operator_approved") is not True or active.get("evaluation_attested") is not False or controlled_learning.digest(report)!=active["controlled_review_sha256"] or report.get("candidate")!=ident or report.get("eligible") is not True or report.get("policy")!=controlled_learning.POLICY:
+            raise ValueError("controlled review invalid")
+        candidate=registry.read(root,ident);metrics=report["metrics"]
+        if metrics.get("model_id")!=ident or metrics.get("training_sha256")!=candidate["evaluation"]["training_sha256"] or report.get("validation_sha256")!=candidate["evaluation"]["test_sha256"] or metrics.get("evaluation_sha256") in (metrics.get("training_sha256"),report.get("validation_sha256")):
+            raise ValueError("controlled review does not match model")
+        gate(metrics,controlled_learning.POLICY["min_samples"],controlled_learning.POLICY["min_accuracy"])
+        model=candidate["model"];evaluate_model.validate_model(model)
+        pred=neural.predict(model,text) if model["format"]=="nexus-mlp-v1" else learning.predict(model,text)
+        return {"model_id":ident,"approval_sha256":active["controlled_review_sha256"],"label":pred["label"] if pred["status"]=="prediction" else None,"status":pred["status"],"evaluation_sha256":metrics["evaluation_sha256"],"verified":False,"scope":"controlled local label suggestion; not a factual claim or automatic publication"}
     data=learning.bounded_read(Path(root)/"approved-classifier.json",learning.MAX_MODEL_BYTES)
     approval=json.loads(data)
     if approval.get("format")!="nexus-classifier-approval-v1" or approval.get("attested") is not False:raise ValueError("invalid approval")

@@ -3,6 +3,8 @@ import tempfile
 import unittest
 from pathlib import Path
 import controlled_learning as control
+import classifier
+import workspace
 import learning
 import registry
 
@@ -30,6 +32,12 @@ class ControlledLearningTests(unittest.TestCase):
             record=control.activate(*args,approved)
             self.assertEqual(record["id"],ident)
             self.assertEqual(registry.active(root)["controlled_review_sha256"],approved)
+            self.assertEqual(classifier.classify(root,"water lake")["label"],"nature")
+            self.assertIsNone(classifier.classify(root,"unseenword")["label"])
+            self.assertIn("Controlled active classifier",workspace.models(registry.inventory(root),registry.active(root)))
             with self.assertRaises(ValueError):control.activate(*args,approved)
             with self.assertRaises(ValueError):registry.activate(root,ident,min_samples=2)
             self.assertFalse((root/".activation-lock").exists())
+            record["review"]["eligible"]=False
+            registry.write_active(root,record)
+            with self.assertRaises(ValueError):classifier.classify(root,"water lake")

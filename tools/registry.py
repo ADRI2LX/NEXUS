@@ -77,10 +77,12 @@ def activation_lock(root):
 
 def write_active(root,record):
     root=Path(root)
+    data=json.dumps(record,ensure_ascii=False,allow_nan=False,separators=(",",":"))
+    if len(data.encode("utf-8"))>learning.MAX_MODEL_BYTES:raise ValueError("active record exceeds limit")
     with tempfile.NamedTemporaryFile(dir=root,delete=False,mode="w",encoding="utf-8") as handle:
         tmp=Path(handle.name)
         try:
-            json.dump(record,handle,allow_nan=False)
+            handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
             handle.close()
@@ -102,7 +104,7 @@ def activate(root,ident,min_samples=100,min_accuracy=0.8):
 def active(root):
     path=Path(root)/"active.json"
     if not path.exists():return None
-    record=json.loads(learning.bounded_read(path,256*1024))
+    record=json.loads(learning.bounded_read(path,learning.MAX_MODEL_BYTES))
     read(root,record["id"])
     return record
 
