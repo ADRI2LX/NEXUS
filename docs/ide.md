@@ -46,3 +46,9 @@ Open a terminal in the extracted portable distribution. On Windows use Nexus.exe
     Nexus.exe --workspace-backup restore --workspace-db recovered.db --library library --backup-file workspace.nxb
 
 These commands do not start the web server or browser. Password prompts are handled by the bundled Rust engine on the terminal, not by HTTP forms. A restore always requires a new database filename. The desktop package self-test exercises real SQLite snapshot/history recovery; interactive crypto acceptance on physical hardware remains outstanding.
+
+
+### Workspace storage safety
+The local database is now marked with SQLite application ID NXSW and schema version 1. Existing recognized unmarked workspaces are adopted in a transaction; unknown applications, versions and schema objects are rejected instead of silently modified. A recognized unmarked legacy workspace missing the history table can still be migrated. A marked database missing that table is rejected; recover from a verified backup.
+
+On POSIX, the database and existing SQLite sidecars must be regular files owned by the running user, without group/other permissions. For an existing private workspace that you own, correct overly broad permissions with chmod 600 on the database and any genuine sidecars while the application is closed. On Windows use a private user directory with appropriate ACLs; POSIX checks are not a Windows ACL audit. NEXUS uses full SQLite synchronous commits, disables trusted-schema execution and keeps temporary SQL data in memory. Existing connections no longer recreate a deleted database. A regression test exercises abrupt child-process exit during a transaction and checks committed content and history. This does not establish physical power-loss durability, adversarial filesystem race resistance or encryption at rest. The active database remains plaintext; use OS disk encryption pending an audited encrypted storage migration.

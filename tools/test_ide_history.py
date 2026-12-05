@@ -18,7 +18,10 @@ class HistoryTests(unittest.TestCase):
             for version in range(5,60):store.save(p,"Updated",str(version),key,version)
             self.assertEqual(len(store.history(key)),MAX_HISTORY)
             with self.assertRaises(ValueError):store.revision(key,1)
-            with store.connection() as db:db.execute("DROP TABLE document_history")
+            with store.connection() as db:
+                db.execute("DROP TABLE document_history")
+                db.execute("PRAGMA application_id=0")
+                db.execute("PRAGMA user_version=0")
             migrated=Store(root/"ide.db",root/"library")
             self.assertEqual(migrated.history(key)[0]["version"],60)
             self.assertEqual(migrated.revision(key,60)["body"],"59")

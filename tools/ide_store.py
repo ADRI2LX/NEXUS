@@ -3,6 +3,7 @@ import sqlite3
 import secrets
 import re
 import os
+import stat
 from pathlib import Path
 from contextlib import contextmanager
 
@@ -11,6 +12,36 @@ MAX_TEXT=128*1024
 MAX_PROJECTS=100
 MAX_DOCUMENTS=2000
 MAX_HISTORY=50
+APPLICATION_ID=0x4E585357  # NXSW
+SCHEMA_VERSION=1
+BASE_OBJECTS={("table","metadata"),("table","projects"),("table","documents"),("index","document_project")}
+HISTORY_OBJECT=("table","document_history")
+
+def schema_state(db, *, allow_legacy_missing_history=False, allow_empty=False):
+    """Reject unrelated/unknown schema before any migration or writes."""
+    application=db.execute("PRAGMA application_id").fetchone()[0]
+    version=db.execute("PRAGMA user_version").fetchone()[0]
+    if (application,version) not in ((0,0),(APPLICATION_ID,SCHEMA_VERSION)):
+        raise ValueError("unrecognized workspace application or schema version")
+    objects={tuple(row) for row in db.execute("SELECT type,name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'")}
+    if not objects and allow_empty and (application,version)==(0,0):
+        return "empty"
+    if objects==BASE_OBJECTS|{HISTORY_OBJECT}:
+        return "current"
+    if allow_legacy_missing_history and objects==BASE_OBJECTS and (application,version)==(0,0):
+        return "legacy"
+    raise ValueError("unexpected workspace schema; use a verified backup or compatible migration")
+
+def private_file(path, *, optional=False):
+    try:
+        info=path.lstat()
+    except FileNotFoundError:
+        if optional:return
+        raise
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError("workspace and SQLite sidecars must be regular files")
+    if os.name=="posix" and (info.st_uid!=os.geteuid() or info.st_mode & 0o077):
+        raise PermissionError("workspace files must be owned by the current user and private (chmod 600)")
 class Conflict(ValueError):pass
 
 def ident(value):
@@ -32,8 +63,13 @@ class Store:
         try:
             fd=os.open(path,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600);os.close(fd)
         except FileExistsError:pass
-        if not path.is_file() or path.is_symlink():raise ValueError("invalid workspace file")
+        private_file(path)
         with self.connection() as db:
+            state=schema_state(db,allow_legacy_missing_history=True,allow_empty=True)
+            if state!="empty":
+                scope=db.execute("SELECT value FROM metadata WHERE key='library'").fetchall()
+                if [tuple(row) for row in scope]!=[(self.scope,)]:
+                    raise ValueError("workspace belongs to a different library")
             db.execute("CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
             db.execute("INSERT OR IGNORE INTO metadata VALUES('library',?)",(self.scope,))
             if db.execute("SELECT value FROM metadata WHERE key='library'").fetchone()[0]!=self.scope:raise ValueError("workspace belongs to a different library")
@@ -41,12 +77,21 @@ class Store:
             db.execute("CREATE TABLE IF NOT EXISTS documents(id TEXT PRIMARY KEY,project TEXT NOT NULL REFERENCES projects(id),title TEXT NOT NULL,body TEXT NOT NULL,version INTEGER NOT NULL DEFAULT 1,updated TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,archived INTEGER NOT NULL DEFAULT 0)")
             db.execute("CREATE INDEX IF NOT EXISTS document_project ON documents(project,archived,updated)")
             db.execute("CREATE TABLE IF NOT EXISTS document_history(document TEXT NOT NULL REFERENCES documents(id),version INTEGER NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,updated TEXT NOT NULL,archived INTEGER NOT NULL,PRIMARY KEY(document,version))")
-            db.execute("INSERT OR IGNORE INTO document_history SELECT id,version,title,body,updated,archived FROM documents")
+            if state!="current":
+                db.execute("INSERT OR IGNORE INTO document_history SELECT id,version,title,body,updated,archived FROM documents")
+            db.execute(f"PRAGMA application_id={APPLICATION_ID}")
+            db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
     @contextmanager
     def connection(self):
-        db=sqlite3.connect(self.path,timeout=5)
+        private_file(self.path)
+        for suffix in ("-wal","-shm","-journal"):
+            private_file(Path(str(self.path)+suffix),optional=True)
+        db=sqlite3.connect(self.path.as_uri()+"?mode=rw",uri=True,timeout=5)
         db.row_factory=sqlite3.Row
         try:
+            db.execute("PRAGMA trusted_schema=OFF")
+            db.execute("PRAGMA synchronous=FULL")
+            db.execute("PRAGMA temp_store=MEMORY")
             db.execute("PRAGMA foreign_keys=ON")
             db.execute("PRAGMA secure_delete=ON")
             db.execute("BEGIN IMMEDIATE")

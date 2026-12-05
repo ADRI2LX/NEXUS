@@ -14,6 +14,7 @@ import stat
 import subprocess
 import tempfile
 import time
+from ide_store import schema_state, private_file
 
 MAX_BYTES = 64 * 1024 * 1024
 MAX_ENVELOPE = MAX_BYTES + 64
@@ -58,9 +59,7 @@ def validate_snapshot(path, library):
     deadline = time.monotonic() + TIMEOUT
     with closing(readonly(path)) as db:
         db.set_progress_handler(lambda: int(time.monotonic() > deadline), 1000)
-        objects = set(db.execute("SELECT type,name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'"))
-        if objects != {("table", name) for name in TABLES} | {("index", "document_project")}:
-            raise ValueError("unexpected workspace schema")
+        schema_state(db)
         if db.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
             raise ValueError("workspace integrity check failed")
         if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
@@ -83,7 +82,12 @@ def snapshot(source, target, library):
     source = Path(source).absolute()
     target = Path(target).absolute()
     regular(source, MAX_BYTES)
+    private_file(source)
+    for suffix in ("-wal", "-shm", "-journal"):
+        private_file(Path(str(source) + suffix), optional=True)
     vacant(target, sqlite_target=True)
+    fd = os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    os.close(fd)
     deadline = time.monotonic() + TIMEOUT
     # Online backup API captures committed data, including committed WAL pages.
     # The caller supplies a private staging directory.
