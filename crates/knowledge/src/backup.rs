@@ -14,6 +14,7 @@ const MAGIC:&[u8;8]=b"NEXBAK01";
 const HEADER:usize=48;
 const TAG:usize=16;
 pub const MAX_BYTES:usize=64*1024*1024;
+pub const MAX_ENVELOPE_BYTES:usize=MAX_BYTES+HEADER+TAG;
 fn cipher(password:&[u8],salt:&[u8])->io::Result<XChaCha20Poly1305>{
     if password.len()<12||password.len()>1024{return Err(invalid("passphrase must contain 12–1024 bytes"));}
     let key=derive(password,salt)?;

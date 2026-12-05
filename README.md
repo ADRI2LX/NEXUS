@@ -365,3 +365,5 @@ Android and iOS can export and restore authenticated encrypted signed text batch
 
 ## v0.90: verified release downloader
 The explicit desktop CLI helper tools/download_update.py downloads only an independently approved newer signed release from the repository's GitHub Releases URL, restricts redirects, bounds transfer size, verifies the exact bytes using the engine and publishes without replacement. It never runs an installer. Regression tests inject network responses and check real signature/hash enforcement. No official release credentials or actual release assets are created by this feature. See docs/updates.md.
+
+The shared backup refactor exports the exact envelope byte limit for the desktop file wrapper. A native ABI regression now covers encrypted export, wrong-passphrase rejection, no destination writes on authentication failure, successful restore and verified search/ancestry. Product readiness documentation records the implemented mobile subset and remaining physical, security and release gates.

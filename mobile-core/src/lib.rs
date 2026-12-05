@@ -223,6 +223,24 @@ mod tests{
         let mut out=vec![0;LIBRARY_IO];
         assert!(unsafe{nexus_signed_library(req.as_ptr(),req.len(),out.as_mut_ptr(),out.len())}>0);
         assert_eq!(nexus_knowledge::store::Store::open(&other.path().join("signed-library")).unwrap().list().unwrap().len(),2);
+        // Native ABI encrypted export and restoration into another private store.
+        let pass="correct horse backup passphrase";
+        let secure_call=|root:&std::path::Path,action:&str,capsule:&str,pass:&str|->Option<serde_json::Value>{
+            let req=serde_json::to_vec(&serde_json::json!({"root":root.to_str().unwrap(),"action":action,"id":"","capsule":capsule,"client_pin":pass})).unwrap();
+            let mut out=vec![0;LIBRARY_IO];
+            let n=unsafe{nexus_signed_library(req.as_ptr(),req.len(),out.as_mut_ptr(),out.len())};
+            if n<0{return None;}serde_json::from_slice(&out[..n as usize]).ok()
+        };
+        let encrypted=secure_call(dir.path(),"encrypt-bundle","",pass).unwrap();
+        assert_eq!(encrypted["format"],"nexus-encrypted-bundle-v1");
+        let encrypted=serde_json::to_string(&encrypted).unwrap();
+        let backup_dest=tempfile::tempdir().unwrap();
+        assert!(secure_call(backup_dest.path(),"restore-encrypted",&encrypted,"wrong passphrase").is_none());
+        assert!(nexus_knowledge::store::Store::open(&backup_dest.path().join("signed-library")).unwrap().list().unwrap().is_empty());
+        assert_eq!(secure_call(backup_dest.path(),"restore-encrypted",&encrypted,pass).unwrap()["documents"],2);
+        assert_eq!(nexus_knowledge::store::Store::open(&backup_dest.path().join("signed-library")).unwrap().list().unwrap().len(),2);
+        assert_eq!(call("search","","education").unwrap()[0]["id"],first.as_str());
+        assert!(call("ancestry",&first,"").unwrap()["ancestry_complete"].as_bool().unwrap());
         assert!(call("import","","invalid").is_none());
         assert!(call("read","../secret","").is_none());
         std::fs::write(dir.path().join("signed-library").join(format!("{second}.json")),b"tampered").unwrap();

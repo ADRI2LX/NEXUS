@@ -1,6 +1,6 @@
 //! Desktop portable backup file wrapper around the shared authenticated encryption format.
 use crate::invalid;
-pub use nexus_knowledge::backup::{seal,open,MAX_BYTES};
+pub use nexus_knowledge::backup::{seal,open,MAX_BYTES,MAX_ENVELOPE_BYTES};
 use std::{fs,io::{self,Read,Write},path::Path};
 use zeroize::Zeroizing;
 fn read_file(path:&Path,limit:usize)->io::Result<Zeroizing<Vec<u8>>>{
@@ -23,7 +23,7 @@ pub fn encrypt_file(source:&Path,target:&Path,password:&[u8])->io::Result<()>{
     write_new(target,&seal(&plain,password)?)
 }
 pub fn decrypt_file(source:&Path,target:&Path,password:&[u8])->io::Result<()>{
-    let envelope=read_file(source,MAX_BYTES+HEADER+TAG)?;
+    let envelope=read_file(source,MAX_ENVELOPE_BYTES)?;
     write_new(target,&open(&envelope,password)?)
 }
 pub fn interactive(source:&Path,target:&Path,encrypt:bool)->io::Result<()>{
