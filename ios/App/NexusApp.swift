@@ -30,6 +30,8 @@ struct LibraryScreen: View {
     @State private var backup = BackupDocument()
     @State private var pending: [DraftEntry] = []
     @State private var confirmRestore = false
+    @State private var confirmDeviceSave = false
+    @State private var deviceBusy = false
     private let accent = Color(red: 0.19, green: 0.36, blue: 0.29)
 
     var body: some View {
@@ -65,6 +67,10 @@ struct LibraryScreen: View {
                     Toggle("Tri alphabétique", isOn: $alphabetical)
                     Button("Sauvegarder en JSON") { exportWarning = true }.disabled(library == nil)
                     Button("Restaurer une sauvegarde") { importing = true }.disabled(library == nil)
+                    Button("Copie locale chiffrée") { confirmDeviceSave = true }.disabled(library == nil || deviceBusy)
+                    Button("Restaurer la copie locale") { deviceRecovery(restore: true) }.disabled(library == nil || deviceBusy)
+                    if deviceBusy { ProgressView("Protection locale en cours…") }
+                    Text("La copie locale utilise une clé Keychain liée à cet appareil. Elle ne chiffre pas les brouillons actifs et ne remplace pas une sauvegarde portable.").font(.footnote).foregroundStyle(.secondary)
                     Text("Format de brouillons compatible avec NEXUS Android. La bibliothèque signée est disponible séparément ; la synchronisation complète et l’IA restent à intégrer.").font(.footnote).foregroundStyle(.secondary)
                 }
             }
@@ -85,6 +91,10 @@ struct LibraryScreen: View {
             .alert("NEXUS", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
                 Button("OK") { error = nil }
             } message: { Text(error ?? "") }
+            .confirmationDialog("Remplacer la copie locale chiffrée ?", isPresented: $confirmDeviceSave) {
+                Button("Créer la copie") { deviceRecovery(restore: false) }
+                Button("Annuler", role: .cancel) {}
+            } message: { Text("Tous les brouillons enregistrés, jusqu’à 4 Mio. La clé reste dans le Keychain de cet appareil. La perte de l’appareil ou de la clé peut rendre cette copie inutilisable. Gardez une sauvegarde indépendante.") }
             .confirmationDialog("Sauvegarde non chiffrée", isPresented: $exportWarning) {
                 Button("Exporter") { do { guard let library else { return }; backup = BackupDocument(data: try library.backup()); exporting = true } catch { self.error = error.localizedDescription } }
             } message: { Text("Le fichier contient vos textes privés. Choisissez un emplacement de confiance.") }
@@ -107,6 +117,31 @@ struct LibraryScreen: View {
                 Button("Annuler", role: .cancel) { pending = [] }
             } message: { Text("Les documents identiques sont ignorés.") }
         }
+    }
+    private func deviceRecovery(restore: Bool) {
+        guard !deviceBusy, let library else { return }
+        do {
+            let data = restore ? Data() : try library.backup()
+            deviceBusy = true
+            Task { @MainActor in
+                defer { deviceBusy = false }
+                do {
+                    if restore {
+                        pending = try await Task.detached(priority: .userInitiated) {
+                            try DeviceDraftVault().restore()
+                        }.value
+                        confirmRestore = true
+                    } else {
+                        let count = try await Task.detached(priority: .userInitiated) {
+                            try DeviceDraftVault().save(data)
+                        }.value
+                        error = "\(count) brouillons protégés dans la copie locale."
+                    }
+                } catch {
+                    self.error = "Copie locale indisponible : clé, fichier ou données invalides."
+                }
+            }
+        } catch { self.error = error.localizedDescription }
     }
     private func load() {
         do {
