@@ -15,9 +15,11 @@ pub unsafe extern "C" fn nexus_compute_evaluate(input:*const u8,len:usize,output
 }
 const MAX_SCAN_OUTPUT:usize=32768;
 const LIBRARY_IO:usize=4*1024*1024;
+static LIBRARY_LOCK:std::sync::Mutex<()>=std::sync::Mutex::new(());
 fn library_json(input:&[u8])->Option<Vec<u8>>{
     if input.len()>LIBRARY_IO{return None;}
     let r:serde_json::Value=serde_json::from_slice(input).ok()?;
+    let _guard=LIBRARY_LOCK.try_lock().ok()?;
     let base=std::path::Path::new(r["root"].as_str()?);
     if !base.is_absolute(){return None;}
     let store=nexus_knowledge::store::Store::open(&base.join("signed-library")).ok()?;
@@ -43,6 +45,21 @@ fn library_json(input:&[u8])->Option<Vec<u8>>{
             serde_json::to_value(store.import_bundle(&data).ok()?).ok()?
         },
         "import-bundle"=>serde_json::to_value(store.import_bundle(r["capsule"].as_str()?.as_bytes()).ok()?).ok()?,
+        "encrypt-bundle"=>{
+            let plain=store.export_bundle(r["id"].as_str().filter(|s|!s.is_empty())).ok()?;
+            let encrypted=nexus_knowledge::backup::seal(&plain,r["client_pin"].as_str()?.as_bytes()).ok()?;
+            let hex:String=encrypted.iter().map(|b|format!("{b:02x}")).collect();
+            serde_json::json!({"format":"nexus-encrypted-bundle-v1","hex":hex})
+        },
+        "restore-encrypted"=>{
+            let envelope:serde_json::Value=serde_json::from_str(r["capsule"].as_str()?).ok()?;
+            if envelope["format"]!="nexus-encrypted-bundle-v1"{return None;}
+            let hex=envelope["hex"].as_str()?.as_bytes();
+            if hex.len()%2!=0||hex.len()>2*(nexus_knowledge::bundle::MAX_BUNDLE+64){return None;}
+            let encrypted=hex.chunks_exact(2).map(|b|u8::from_str_radix(std::str::from_utf8(b).ok()?,16).ok()).collect::<Option<Vec<_>>>()?;
+            let plain=nexus_knowledge::backup::open(&encrypted,r["client_pin"].as_str()?.as_bytes()).ok()?;
+            serde_json::to_value(store.import_bundle(&plain).ok()?).ok()?
+        },
         "export-bundle"=>return store.export_bundle(r["id"].as_str().filter(|s|!s.is_empty())).ok(),
         _=>return None
     };

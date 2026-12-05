@@ -356,3 +356,6 @@ Android and iOS can explicitly serve a selected signed document to an independen
 
 ## v0.87: verified mobile full-text memory
 Mobile search now retrieves signed text and titles with case/accent normalization, all-term matching and title-weighted ranking. Every candidate is verified before searching. Local ancestry inspection traverses verified stored parent revisions, distinguishes missing from corrupted data and reports completeness. Native controls expose both functions. This is lexical retrieval, not neural semantic search or factual verification. Tests cover multilingual search and missing ancestors.
+
+## v0.88: shared authenticated encrypted backups
+Desktop backup operations now use the shared original NEXBAK01 encryption implementation (Argon2id 64 MiB/3 passes, XChaCha20-Poly1305). Mobile ABI encrypts a signed text bundle into a JSON wrapper containing the hex-encoded authenticated envelope and restores it only after successful authentication and signature checks. Passphrase 12–1024 UTF-8 bytes, 1 MiB plaintext batch limit. No replacement of existing knowledge. Serialized native operations fail busy rather than racing. This protects portable backup files, not the active library or all native memory. No recovery for lost passwords. Native UI follows.

@@ -1,38 +1,8 @@
-//! Bounded authenticated encryption for portable backup files, not a filesystem encryption layer.
-use crate::{invalid,keyvault::derive};
-use chacha20poly1305::{XChaCha20Poly1305,XNonce,KeyInit,aead::{Aead,Payload}};
-use rand_core::{OsRng,RngCore};
+//! Desktop portable backup file wrapper around the shared authenticated encryption format.
+use crate::invalid;
+pub use nexus_knowledge::backup::{seal,open,MAX_BYTES};
 use std::{fs,io::{self,Read,Write},path::Path};
 use zeroize::Zeroizing;
-const MAGIC:&[u8;8]=b"NEXBAK01";
-const HEADER:usize=48;
-const TAG:usize=16;
-pub const MAX_BYTES:usize=64*1024*1024;
-fn cipher(password:&[u8],salt:&[u8])->io::Result<XChaCha20Poly1305>{
-    if password.len()<12||password.len()>1024{return Err(invalid("passphrase must contain 12–1024 bytes"));}
-    let key=derive(password,salt)?;
-    XChaCha20Poly1305::new_from_slice(&*key).map_err(|_|invalid("cipher key"))
-}
-pub fn seal(data:&[u8],password:&[u8])->io::Result<Vec<u8>>{
-    if data.len()>MAX_BYTES{return Err(invalid("backup exceeds 64 MiB limit"));}
-    let mut salt=[0u8;16];
-    let mut nonce=[0u8;24];
-    OsRng.try_fill_bytes(&mut salt).map_err(|e|io::Error::other(e.to_string()))?;
-    OsRng.try_fill_bytes(&mut nonce).map_err(|e|io::Error::other(e.to_string()))?;
-    let cipher=cipher(password,&salt)?;
-    let mut header=MAGIC.to_vec();
-    header.extend(salt);
-    header.extend(nonce);
-    let encrypted=cipher.encrypt(XNonce::from_slice(&nonce),Payload{msg:data,aad:&header}).map_err(|_|invalid("backup encryption failed"))?;
-    header.extend(encrypted);
-    Ok(header)
-}
-pub fn open(data:&[u8],password:&[u8])->io::Result<Zeroizing<Vec<u8>>>{
-    if data.len()<HEADER+TAG||data.len()>MAX_BYTES+HEADER+TAG||!data.starts_with(MAGIC){return Err(invalid("invalid backup envelope"));}
-    let cipher=cipher(password,&data[8..24])?;
-    let plain=cipher.decrypt(XNonce::from_slice(&data[24..48]),Payload{msg:&data[HEADER..],aad:&data[..HEADER]}).map_err(|_|invalid("wrong passphrase or damaged backup"))?;
-    Ok(Zeroizing::new(plain))
-}
 fn read_file(path:&Path,limit:usize)->io::Result<Zeroizing<Vec<u8>>>{
     if !fs::symlink_metadata(path)?.is_file(){return Err(invalid("input must be a regular file"));}
     let mut data=Zeroizing::new(Vec::new());
