@@ -14,7 +14,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 def retrieve(binary, library, question):
-    result=subprocess.run([str(binary),"search",str(library),question],capture_output=True,text=True,timeout=30,check=True)
+    result=subprocess.run([str(binary),"search",str(library),question],capture_output=True,text=True,encoding="utf-8",timeout=30,check=True)
     hits=json.loads(result.stdout)
     return [{"revision_id":h["id"],"title":h["title"][:300],"excerpt":h["excerpt"][:240]} for h in hits[:8]]
 

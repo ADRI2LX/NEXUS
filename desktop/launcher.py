@@ -1,0 +1,59 @@
+"""NEXUS Desktop: bundled local engine and workspace, opened in your browser."""
+import argparse
+import pathlib
+import sys
+import os
+import threading
+import tempfile
+import urllib.request
+import json
+import webbrowser
+from http.server import HTTPServer
+
+ROOT=pathlib.Path(__file__).resolve().parent.parent
+if not getattr(sys,"frozen",False):
+    sys.path.insert(0,str(ROOT/"tools"))
+import hub
+from resources import resource
+
+def binary_path():
+    name="nexus.exe" if os.name=="nt" else "nexus"
+    return resource("engine/"+name) if getattr(sys,"frozen",False) else ROOT/"target"/"release"/name
+
+def self_test(binary):
+    with tempfile.TemporaryDirectory() as d:
+        with HTTPServer(("127.0.0.1",0),hub.make_handler(binary,pathlib.Path(d)/"library")) as server:
+            thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+            base=f"http://127.0.0.1:{server.server_port}"
+            opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            try:
+                with opener.open(base+"/api/v1/version",timeout=20) as response:
+                    assert json.load(response)["api_version"]==1
+                with opener.open(base+"/",timeout=20) as response:
+                    page=response.read().decode("utf-8")
+                    assert "Knowledge without boundaries" in page and "--bg:#f5f3ed" in page
+                with opener.open(base+"/translate?source=fr&target=sw&text=Merci",timeout=20) as response:
+                    assert "Asante" in response.read().decode("utf-8")
+            finally:server.shutdown();thread.join(timeout=5)
+    print("Desktop package self-test passed")
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--binary",type=pathlib.Path,default=binary_path())
+    p.add_argument("--library",type=pathlib.Path,default=pathlib.Path.home()/".nexus"/"library")
+    p.add_argument("--port",type=int,default=0,help="0 selects an available local port")
+    p.add_argument("--no-browser",action="store_true")
+    p.add_argument("--self-test",action="store_true")
+    p.add_argument("--publish-key",type=pathlib.Path)
+    a=p.parse_args()
+    if a.port!=0 and not 1024<=a.port<=65535:p.error("invalid port")
+    binary=a.binary.resolve(strict=True)
+    if a.self_test:return self_test(binary)
+    a.library.mkdir(parents=True,exist_ok=True)
+    with HTTPServer(("127.0.0.1",a.port),hub.make_handler(binary,a.library.resolve(),publish_key=a.publish_key)) as server:
+        url=f"http://127.0.0.1:{server.server_port}/"
+        print("NEXUS Desktop | "+url+" | Ctrl+C to stop",flush=True)
+        if not a.no_browser:webbrowser.open(url)
+        try:server.serve_forever()
+        except KeyboardInterrupt:pass
+if __name__=="__main__":main()

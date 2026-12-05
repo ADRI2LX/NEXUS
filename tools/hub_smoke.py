@@ -19,7 +19,7 @@ def main(binary):
         document=root/"lesson.txt"
         document.write_text("Water and science. <script>untrusted</script>",encoding="utf-8")
         def run(*args):
-            return subprocess.run([str(binary),*map(str,args)],check=True,capture_output=True,text=True,timeout=30).stdout.strip()
+            return subprocess.run([str(binary),*map(str,args)],check=True,capture_output=True,text=True,encoding="utf-8",timeout=30).stdout.strip()
         run("keygen",key)
         revision=run("publish",library,key,"Water lesson",document,"--source","https://example.org")
         with HTTPServer(("127.0.0.1",0),hub.make_handler(binary,library)) as server:

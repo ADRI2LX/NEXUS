@@ -77,7 +77,7 @@ def publish(binary,library,key,path,title,sources):
         out.write_text(text,encoding="utf-8")
         args=[str(binary),"publish",str(library),str(key),title,str(out)]
         for source in sources:args.extend(["--source",source])
-        return subprocess.run(args,check=True,capture_output=True,text=True,timeout=60).stdout.strip()
+        return subprocess.run(args,check=True,capture_output=True,text=True,encoding="utf-8",timeout=60).stdout.strip()
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for name in ("binary","library","key","file"):p.add_argument("--"+name,required=True,type=Path)

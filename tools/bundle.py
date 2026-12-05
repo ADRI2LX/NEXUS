@@ -14,7 +14,7 @@ MAX_TOTAL=2*1024*1024*1024
 MAX_FILES=8192
 
 def command(binary,*args):
-    return subprocess.run([str(binary),*map(str,args)],check=True,capture_output=True,text=True,timeout=600).stdout
+    return subprocess.run([str(binary),*map(str,args)],check=True,capture_output=True,text=True,encoding="utf-8",timeout=600).stdout
 
 def export_bundle(binary,library,output):
     library=Path(library).resolve(strict=True)

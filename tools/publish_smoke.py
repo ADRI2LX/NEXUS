@@ -53,7 +53,7 @@ def main(binary):
                     assert request("/compose",dict(fields,title="Revision two",parent=location.split("=")[1]),origin)[0]==303
                 finally:
                     server.shutdown();worker.join(timeout=5)
-        report=subprocess.run([str(binary),"audit",str(lib)],check=True,capture_output=True,text=True,timeout=30)
+        report=subprocess.run([str(binary),"audit",str(lib)],check=True,capture_output=True,text=True,encoding="utf-8",timeout=30)
         import json
         assert json.loads(report.stdout)["revisions"]==2
     print("Signed web publishing smoke test passed")

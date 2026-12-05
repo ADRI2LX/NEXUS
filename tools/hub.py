@@ -14,6 +14,7 @@ import registry
 import api
 import publishing
 import secrets
+from resources import resource
 
 PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -48,11 +49,11 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
     if bool(embedding_index)!=bool(embedding_model):raise ValueError("embedding options must be paired")
     registry_root=pathlib.Path(model_registry) if model_registry is not None else pathlib.Path(library).parent/"models"
     def run(*args):
-        completed = subprocess.run([str(binary), *args], capture_output=True, timeout=20, check=True, text=True)
+        completed = subprocess.run([str(binary), *args], capture_output=True, timeout=20, check=True, text=True,encoding="utf-8")
         return json.loads(completed.stdout)
-    version=subprocess.run([str(binary),"version"],capture_output=True,text=True,check=True,timeout=10).stdout.strip()
+    version=subprocess.run([str(binary),"version"],capture_output=True,text=True,encoding="utf-8",check=True,timeout=10).stdout.strip()
     def report(*args):
-        p=subprocess.run([str(binary),*args],capture_output=True,text=True,timeout=30)
+        p=subprocess.run([str(binary),*args],capture_output=True,text=True,encoding="utf-8",timeout=30)
         return json.loads(p.stdout)
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format, *args):
@@ -165,7 +166,7 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
                     error=None
                     if fields:
                         try:
-                            book=translate.load(pathlib.Path(__file__).resolve().parent.parent/"examples"/"phrasebook.json")
+                            book=translate.load(resource("examples/phrasebook.json"))
                             result=translate.translate(book,fields.get("text",""),fields.get("source","fr"),fields.get("target","sw"))
                         except (ValueError,OSError):
                             error="Invalid request or phrasebook unavailable."

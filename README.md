@@ -232,3 +232,6 @@ Android can export its private unsigned draft library as a versioned JSON file (
 
 ## v0.51: paginated mobile library
 Native draft search displays the actual match count with 20 documents per page and previous/next navigation, removing the old inaccessible-results limit of 100. Users can toggle recent-update or alphabetical title order; the query, page and sort survive activity recreation. Database schema unchanged. Native SQLite tests cover page boundaries and sorting. Alphabetical ordering uses SQLite NOCASE, not locale-aware collation.
+
+## v0.52: desktop distribution and web design fix
+The desktop launcher runs the same Rust engine and complete local web workspace, without exposing a network listener. Desktop packages for Windows, Linux and macOS are built with PyInstaller and include Python, the engine and local resources. The default is read-only; optional --publish-key uses the existing dedicated key feature. Run the unpacked Nexus executable and keep its associated files together. This is a portable browser-based desktop app, not a signed installer or native GUI. CI self-tests the packaged engine, browser page and phrasebook. Removed stale CSS that overrode Field Notes and specified UTF-8 for cross-platform subprocess output. Optional external models are not bundled.

@@ -10,6 +10,8 @@ class WorkspaceDesignTests(unittest.TestCase):
         self.assertIn("No documents found.",body)
         self.assertNotIn('href="/compose"',body)
         self.assertNotIn("$css",body)
+        self.assertNotIn("--bg:#0b141b",body)
+        self.assertEqual(body.count("<style>"),1)
     def test_user_content_is_escaped(self):
         body=workspace.cards([{"id":"a"*64,"title":"<script>bad</script>","excerpt":"<img src=x>"}])
         self.assertIn("&lt;script&gt;",body)
