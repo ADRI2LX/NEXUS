@@ -79,12 +79,17 @@ def run(binary):
                         assert response.headers["Content-Disposition"].endswith('.bin"')
                         assert response.headers["Cache-Control"]=="no-store"
                     assert req({"csrf":csrf,"action":"download","id":ident})[0]==400
+                    status,body,_=req({"csrf":csrf,"action":"ask","question":"secret fixture"})
+                    assert status==200 and "Private evidence assistant" in body and "secret fixture &lt;script&gt;" in body and "<script>" not in body
+                    assert req({"csrf":csrf,"action":"ask","question":"secret fixture","local_model":"yes"})[0]==400
                     status,body,_=req({"csrf":csrf,"action":"provenance","id":attachment})
                     assert status==200 and "Verified revision provenance" in body and "Ancestors: 1" in body
                     assert "Trust trusted" in body and ident in body and "2 trusted" in body
                     policy.write_text(json.dumps({"authors":{session.author:"blocked"}}),encoding="utf-8")
                     status,body,_=req({"csrf":csrf,"action":"provenance","id":attachment})
                     assert status==200 and "Trust blocked" in body and "2 blocked" in body
+                    status,body,_=req({"csrf":csrf,"action":"ask","question":"secret fixture"})
+                    assert status==200 and "Insufficient evidence" in body and "secret fixture" not in body
                     status,body,_=req({"csrf":csrf,"action":"quote","id":ident,"quote":"secret fixture <script>proof</script>"})
                     assert status==200 and "Exact quotation found" in body and "&lt;script&gt;" in body and "<script>" not in body and "Trust blocked" in body
                     status,body,_=req({"csrf":csrf,"action":"quote","id":ident,"quote":"nonexistent quote"})
@@ -129,6 +134,7 @@ def run(binary):
                     assert req({"csrf":csrf,"action":"provenance","id":attachment})[0]==423
                     assert req({"csrf":csrf,"action":"compare","before":ident,"after":child})[0]==423
                     assert req({"csrf":csrf,"action":"compare_field","before":ident,"after":child,"label":"Evidence"})[0]==423
+                    assert req({"csrf":csrf,"action":"ask","question":"secret fixture"})[0]==423
                     assert session.is_locked and not session._password and not session._key_password
                     assert req(fields)[0]==423 and vault.read_bytes()==updated
                     assert req(path="/private-library?query=secret")[0]==400

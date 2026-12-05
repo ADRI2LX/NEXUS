@@ -182,6 +182,10 @@ def parse(raw,csrf):
         ident=fields["id"]
         if len(ident)!=64 or any(c not in "0123456789abcdef" for c in ident):raise ValueError("id")
         return {"action":action,"id":ident}
+    if action=="ask" and set(fields) in ({"question"},{"question","local_model"}):
+        question=fields["question"]
+        if not question.strip() or len(question.encode("utf-8"))>2000 or fields.get("local_model","yes")!="yes":raise ValueError("invalid private question")
+        return {"action":"ask","question":question,"use_model":"local_model" in fields}
     if action=="compare_field" and set(fields) in ({"before","after","label"},{"before","after","label","context_label"}):
         label=fields["label"]
         context=fields.get("context_label","")
@@ -236,12 +240,8 @@ def rejected_publication(csrf,request,locked):
     data=request["publication"]
     heading="Private library locked" if locked else "Publication not confirmed"
     return '<h1>'+heading+'</h1><p class="notice">Check the library before retrying. Your submitted text is shown below for recovery; the server cannot confirm publication. Copy it before closing.</p><label>Title<input readonly value="'+esc(data["title"])+'"></label><label>Submitted document<textarea readonly rows="16">'+esc(data["text"])+'</textarea></label><a href="/private-library">Return</a>'
-def trust_summary(result,action,policy_path):
-    """Read only the explicitly configured local policy, never infer credibility.
-    Invalid policies fail closed (unavailable), not silently all-trusted.
-    """
-    if action not in ("provenance","quote"):return result
-    result=dict(result)
+def load_trust_policy(policy_path):
+    """Bounded read of the explicitly configured policy."""
     policy=None
     state="not configured"
     if policy_path is not None:
@@ -266,6 +266,12 @@ def trust_summary(result,action,policy_path):
         except (OSError,ValueError,RecursionError):
             state="unavailable"
             policy=None
+    return policy,state
+
+def trust_summary(result,action,policy_path):
+    if action not in ("provenance","quote"):return result
+    result=dict(result)
+    policy,state=load_trust_policy(policy_path)
     def status(fingerprint):
         return policy.get(fingerprint,"unknown") if policy is not None else "not assessed"
     result["policy_state"]=state
@@ -277,7 +283,7 @@ def trust_summary(result,action,policy_path):
     else:result["author_trust_status"]=status(result["source_author"])
     return result
 
-def view(session,csrf,request=None,result=None):
+def view(session,csrf,request=None,result=None,*,private_model=None):
     body='<section class="hero"><div class="eyebrow">Private knowledge</div><h1>Encrypted library</h1><p>Signed knowledge in a separately configured encrypted vault.</p></section>'
     if session is None:return body+'<div class="notice">Not configured. Start NEXUS with --signed-library-vault pointing to an existing vault. The ordinary library is separate.</div>'
     if session.is_locked:return body+'<div class="notice">Private library locked. Restart NEXUS from the terminal to unlock.</div>'
@@ -285,6 +291,8 @@ def view(session,csrf,request=None,result=None):
     body+=button(csrf,"lock","Lock private library")
     body+=form(csrf,"search",'<label>Search private knowledge<input name="query" maxlength="1024" autocomplete="off" required></label><button>Search</button>')
     body+=button(csrf,"browse","Browse signed documents",offset=0)
+    consent='<label><input type="checkbox" name="local_model" value="yes"> Send selected private excerpts and question to configured Ollama service ('+esc(private_model)+'). Only enable if you trust its model and offline configuration.</label>' if private_model else ""
+    body+=form(csrf,"ask",'<label>Ask private knowledge<textarea name="question" maxlength="1000" autocomplete="off" required></textarea></label>'+consent+'<button>Find authenticated evidence</button>')
     if session.author:
         body+='<p>Enabled signing identity: <code>'+esc(session.author)+'</code></p>'+button(csrf,"compose","New signed document",parent="")
         body+=attachment_form(csrf)
@@ -293,6 +301,12 @@ def view(session,csrf,request=None,result=None):
     action=request["action"]
     if action=="compose":
         if session.author:body+=editor(csrf,{"parents":[request["parent"]] if request["parent"] else []})
+    elif action=="ask":
+        body+='<section class="panel"><h2>Private evidence assistant</h2><p>Mode: '+esc(result["mode"])+'</p>'
+        if not result["sources"]:body+='<p>No usable evidence selected. Insufficient evidence to answer.</p>'
+        for source in result["sources"]:
+            body+='<article><h3>'+esc(source["title"])+'</h3><p>Author: <code>'+esc(source["author"])+'</code> · Trust '+esc(source["trust"])+' · Byte offset '+esc(source["offset"])+'</p><pre>'+esc(source["excerpt"])+'</pre>'+button(csrf,"read","Read signed source",id=source["id"])+'</article>'
+        body+='<div class="notice">Verbatim evidence only. A local model may select excerpts, but cannot establish relevance or factual truth. No automatic training or saved conversation.</div></section>'
     elif action=="publish":
         body+='<section class="panel"><h2>'+("Signed revision published" if result["changed"] else "Revision already exists")+'</h2><p>'+esc(result["revision_id"])+'</p>'+button(csrf,"read","Read published revision",id=result["revision_id"])+'</section>'
     elif action in ("browse","search"):

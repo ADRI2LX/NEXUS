@@ -213,7 +213,7 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
                     metadata,data=private_library.parse_upload(self.headers["Content-Type"],raw,csrf)
                     result=signed_library_session.attach(metadata,data)
                     request={"action":"publish"}
-                    content=private_library.view(signed_library_session,csrf,request,result)
+                    content=private_library.view(signed_library_session,csrf,request,result,private_model=model)
                 else:request=private_library.parse(raw,csrf)
                 if upload:pass
                 elif request["action"]=="download":
@@ -229,20 +229,24 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
                     self.end_headers();self.wfile.write(data);return
                 elif request["action"]=="lock":
                     signed_library_session.close()
-                    content=private_library.view(signed_library_session,csrf)
+                    content=private_library.view(signed_library_session,csrf,private_model=model)
+                elif request["action"]=="ask":
+                    import private_ai
+                    result=private_ai.answer(signed_library_session,request["question"],policy_loader=private_library.load_trust_policy,policy_path=trust_policy,trusted_only=trusted_only,model=model,use_model=request["use_model"])
+                    content=private_library.view(signed_library_session,csrf,request,result,private_model=model)
                 elif request["action"]=="compose":
                     if signed_library_session.is_locked:raise ide_store.Locked("locked")
                     if not signed_library_session.author:raise ValueError("private publishing disabled")
-                    content=private_library.view(signed_library_session,csrf,request)
+                    content=private_library.view(signed_library_session,csrf,request,private_model=model)
                 else:
                     result=signed_library_session.query(request)
                     result=private_library.trust_summary(result,request["action"],trust_policy)
-                    content=private_library.view(signed_library_session,csrf,request,result)
+                    content=private_library.view(signed_library_session,csrf,request,result,private_model=model)
                 status=200
             except PermissionError:
                 self.send_error(403);return
             except ide_store.Locked:
-                status=423;content=private_library.rejected_publication(csrf,request,True) if request and request.get("publication") is not None else private_library.view(signed_library_session,csrf)
+                status=423;content=private_library.rejected_publication(csrf,request,True) if request and request.get("publication") is not None else private_library.view(signed_library_session,csrf,private_model=model)
             except (OSError,ValueError,subprocess.SubprocessError):
                 status=400;content=private_library.rejected_publication(csrf,request,False) if request and request.get("publication") is not None else '<h1>Private operation rejected</h1><p>Check the vault and try again.</p><a href="/private-library">Return</a>'
             self.html_response(status,workspace.page("Encrypted library","/private-library",content,version,publishing_enabled=signing_key is not None,ide_enabled=ide is not None),"/private-library")
@@ -350,7 +354,7 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
                         self.send_error(403);return
                     if parsed.query:
                         self.send_error(400);return
-                    content=private_library.view(signed_library_session,csrf)
+                    content=private_library.view(signed_library_session,csrf,private_model=model)
                     title="Encrypted library"
                 elif route=="/security":
                     if self.headers.get("Sec-Fetch-Site")=="cross-site":

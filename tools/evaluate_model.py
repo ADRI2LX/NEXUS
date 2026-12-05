@@ -38,7 +38,7 @@ def validate_model(model):
     else:raise ValueError("unsupported model")
     return labels
 
-def evaluate(root,ident,train_path,test_path):
+def evaluate(root,ident,train_path,test_path,validation_path=None):
     candidate=registry.read(root,ident)
     model=candidate["model"]
     labels=validate_model(model)
@@ -46,6 +46,11 @@ def evaluate(root,ident,train_path,test_path):
     test,test_hash=learning.load_dataset(test_path)
     if train_hash!=candidate["evaluation"]["training_sha256"]:raise ValueError("training digest does not match candidate")
     if test_hash==candidate["evaluation"]["test_sha256"]:raise ValueError("supply a separate held-out evaluation dataset")
+    if validation_path is not None:
+        validation,validation_hash=learning.load_dataset(validation_path)
+        if validation_hash!=candidate["evaluation"]["test_sha256"]:raise ValueError("validation digest does not match candidate")
+        sets=[{learning.fingerprint(t) for t,_ in rows} for rows in (train,validation,test)]
+        if any(sets[i]&sets[j] for i,j in ((0,1),(0,2),(1,2))):raise ValueError("training, validation and held-out overlap")
     if len(test)>10000:raise ValueError("evaluation limited to 10000 rows")
     if {learning.fingerprint(t) for t,_ in train}&{learning.fingerprint(t) for t,_ in test}:raise ValueError("training and evaluation overlap")
     if set(y for _,y in train)!=set(labels) or set(y for _,y in test)!=set(labels):raise ValueError("datasets must cover model classes")

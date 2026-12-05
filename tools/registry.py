@@ -2,6 +2,7 @@
 Local operator approval only. Evaluation metadata is not independently attested.
 """
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import math
@@ -65,27 +66,43 @@ def inventory(root):
         rows.append({"id":ident,"format":c["model"]["format"],"evaluation":c["evaluation"]})
     return rows
 
+@contextmanager
+def activation_lock(root):
+    lock=Path(root)/".activation-lock"
+    fd=os.open(lock,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
+    try:
+        os.close(fd)
+        yield
+    finally:lock.unlink()
+
+def write_active(root,record):
+    root=Path(root)
+    with tempfile.NamedTemporaryFile(dir=root,delete=False,mode="w",encoding="utf-8") as handle:
+        tmp=Path(handle.name)
+        try:
+            json.dump(record,handle,allow_nan=False)
+            handle.flush()
+            os.fsync(handle.fileno())
+            handle.close()
+            os.replace(tmp,root/"active.json")
+        finally:tmp.unlink(missing_ok=True)
+
 def activate(root,ident,min_samples=100,min_accuracy=0.8):
     if min_samples<1 or not 0<=min_accuracy<=1:raise ValueError("invalid policy")
     e=read(root,ident)["evaluation"]
     if e.get("test_samples",e.get("samples"))<min_samples or e["accuracy"]<min_accuracy or e["accuracy"]<=e["majority_baseline"]:
         raise ValueError("candidate does not satisfy local policy")
     root=Path(root)
-    with tempfile.NamedTemporaryFile(dir=root,delete=False,mode="w",encoding="utf-8") as handle:
-        tmp=Path(handle.name)
-        try:
-            json.dump({"id":ident,"min_samples":min_samples,"min_accuracy":min_accuracy,"evaluation_attested":False},handle)
-            handle.flush()
-            os.fsync(handle.fileno())
-            handle.close()
-            os.replace(tmp,root/"active.json")
-        finally:tmp.unlink(missing_ok=True)
+    with activation_lock(root):
+        prior=active(root)
+        if prior and "controlled_review_sha256" in prior:raise ValueError("controlled activation required")
+        write_active(root,{"id":ident,"min_samples":min_samples,"min_accuracy":min_accuracy,"evaluation_attested":False})
     return ident
 
 def active(root):
     path=Path(root)/"active.json"
     if not path.exists():return None
-    record=json.loads(learning.bounded_read(path,4096))
+    record=json.loads(learning.bounded_read(path,256*1024))
     read(root,record["id"])
     return record
 
