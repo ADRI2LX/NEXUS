@@ -2,6 +2,7 @@
 pub mod update;
 pub mod store;
 pub mod bundle;
+pub mod transfer;
 use ed25519_dalek::{SigningKey, VerifyingKey, Signature, Signer};
 use serde::{Serialize, Deserialize};
 

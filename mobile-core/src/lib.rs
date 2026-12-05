@@ -26,6 +26,11 @@ fn library_json(input:&[u8])->Option<Vec<u8>>{
         "list"=>serde_json::to_value(store.list().ok()?).ok()?,
         "read"=>serde_json::to_value(store.read(r["id"].as_str()?).ok()?).ok()?,
         "import"=>serde_json::json!({"id":store.import(r["capsule"].as_str()?.as_bytes()).ok()?}),
+        "receive-bundle"=>{
+            let p=nexus_knowledge::transfer::Profile::parse(r["capsule"].as_str()?.as_bytes()).ok()?;
+            let data=nexus_knowledge::transfer::receive(&p,r["id"].as_str()?).ok()?;
+            serde_json::to_value(store.import_bundle(&data).ok()?).ok()?
+        },
         "import-bundle"=>serde_json::to_value(store.import_bundle(r["capsule"].as_str()?.as_bytes()).ok()?).ok()?,
         "export-bundle"=>return store.export_bundle(r["id"].as_str().filter(|s|!s.is_empty())).ok(),
         _=>return None

@@ -1,0 +1,94 @@
+//! Explicit one-shot TLS batch transfer. No automatic discovery trust.
+use crate::{bundle::{Bundle,MAX_BUNDLE},valid_id};
+use rustls::{ClientConfig,ClientConnection,ServerConfig,ServerConnection,RootCertStore,StreamOwned,server::WebPkiClientVerifier,pki_types::{CertificateDer,PrivateKeyDer,ServerName}};
+use std::{io::{self,Read,Write},net::{SocketAddr,SocketAddrV4,TcpListener,TcpStream},sync::Arc,time::Duration};
+use serde::Deserialize;
+const MAGIC:&[u8;8]=b"NEXBND01";
+pub const MAX_PROFILE:usize=65536;
+fn invalid(msg:&str)->io::Error{io::Error::new(io::ErrorKind::InvalidData,msg)}
+fn error(e:impl std::fmt::Display)->io::Error{io::Error::other(e.to_string())}
+fn certs(pem:&str)->io::Result<Vec<CertificateDer<'static>>>{
+    if pem.len()>32768{return Err(invalid("certificate input too large"));}
+    let v=rustls_pemfile::certs(&mut pem.as_bytes()).collect::<Result<Vec<_>,_>>()?;
+    if v.is_empty()||v.len()>8{return Err(invalid("invalid certificate chain"));}Ok(v)
+}
+fn key(pem:&str)->io::Result<PrivateKeyDer<'static>>{
+    if pem.len()>16384{return Err(invalid("key input too large"));}
+    rustls_pemfile::private_key(&mut pem.as_bytes())?.ok_or_else(||invalid("missing private key"))
+}
+fn roots(pem:&str)->io::Result<RootCertStore>{
+    let mut r=RootCertStore::empty();for c in certs(pem)?{r.add(c).map_err(error)?;}Ok(r)
+}
+fn local(addr:SocketAddr)->bool{
+    match addr{SocketAddr::V4(a)=>a.port()!=0&&(a.ip().is_private()||a.ip().is_loopback()||a.ip().is_link_local()),_=>false}
+}
+fn configure(s:&TcpStream)->io::Result<()>{
+    s.set_read_timeout(Some(Duration::from_secs(10)))?;
+    s.set_write_timeout(Some(Duration::from_secs(10)))
+}
+fn pin_matches(chain:Option<&[CertificateDer<'_>]>,pin:&str)->bool{
+    valid_id(pin)&&chain.and_then(|v|v.first()).is_some_and(|c|blake3::hash(c.as_ref()).to_hex().as_str()==pin)
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Profile{pub endpoint:String,pub hostname:String,pub ca_pem:String,pub client_cert_pem:String,pub client_key_pem:String}
+impl Profile{
+    pub fn parse(data:&[u8])->io::Result<Self>{
+        if data.len()>MAX_PROFILE{return Err(invalid("profile too large"));}
+        let p:Self=serde_json::from_slice(data).map_err(io::Error::other)?;
+        p.endpoint()?;Ok(p)
+    }
+    fn endpoint(&self)->io::Result<SocketAddr>{
+        let addr:SocketAddrV4=self.endpoint.parse().map_err(|_|invalid("expected private IPv4 endpoint"))?;
+        if !local(addr.into()){return Err(invalid("private IPv4 only"));}
+        Ok(addr.into())
+    }
+}
+pub fn receive(profile:&Profile,server_pin:&str)->io::Result<Vec<u8>>{
+    if !valid_id(server_pin){return Err(invalid("invalid independently approved server pin"));}
+    let addr=profile.endpoint()?;
+    let name=ServerName::try_from(profile.hostname.clone()).map_err(error)?;
+    let config=Arc::new(ClientConfig::builder().with_root_certificates(roots(&profile.ca_pem)?).with_client_auth_cert(certs(&profile.client_cert_pem)?,key(&profile.client_key_pem)?).map_err(error)?);
+    let mut socket=TcpStream::connect_timeout(&addr,Duration::from_secs(10))?;configure(&socket)?;
+    let mut conn=ClientConnection::new(config,name).map_err(error)?;
+    while conn.is_handshaking(){conn.complete_io(&mut socket)?;}
+    if !pin_matches(conn.peer_certificates(),server_pin){return Err(invalid("server certificate pin mismatch"));}
+    let mut stream=StreamOwned::new(conn,socket);
+    stream.write_all(MAGIC)?;stream.flush()?;
+    let mut header=[0;4];stream.read_exact(&mut header)?;
+    let size=u32::from_be_bytes(header) as usize;
+    if size==0||size>MAX_BUNDLE{return Err(invalid("invalid bundle length"));}
+    let mut data=vec![0;size];stream.read_exact(&mut data)?;
+    Bundle::parse(&data)?;
+    Ok(data)
+}
+/// Serve exactly one connection, with mutual TLS and a separately approved client pin.
+/// Caller selects the exact batch; no directory browsing or inventory protocol.
+pub fn serve_one(listener:TcpListener,data:&[u8],ca:&str,cert:&str,private_key:&str,client_pin:&str)->io::Result<()>{
+    Bundle::parse(data)?;
+    if !valid_id(client_pin)||!local(listener.local_addr()?){return Err(invalid("explicit private IPv4 bind and client pin required"));}
+    let verifier=WebPkiClientVerifier::builder(Arc::new(roots(ca)?)).build().map_err(error)?;
+    let config=Arc::new(ServerConfig::builder().with_client_cert_verifier(verifier).with_single_cert(certs(cert)?,key(private_key)?).map_err(error)?);
+    let (mut socket,addr)=listener.accept()?;
+    if !local(addr){return Err(invalid("non-local client"));}
+    configure(&socket)?;
+    let mut conn=ServerConnection::new(config).map_err(error)?;
+    while conn.is_handshaking(){conn.complete_io(&mut socket)?;}
+    if !pin_matches(conn.peer_certificates(),client_pin){return Err(invalid("client certificate pin mismatch"));}
+    let mut stream=StreamOwned::new(conn,socket);
+    let mut magic=[0;8];stream.read_exact(&mut magic)?;
+    if &magic!=MAGIC{return Err(invalid("unknown bundle protocol"));}
+    stream.write_all(&(data.len() as u32).to_be_bytes())?;
+    stream.write_all(data)?;stream.flush()
+}
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]
+    fn profile_rejects_public_and_invalid(){
+        for endpoint in ["8.8.8.8:443","0.0.0.0:7878","127.0.0.1:0","::1","localhost:7878"]{
+            let p=Profile{endpoint:endpoint.into(),hostname:"localhost".into(),ca_pem:String::new(),client_cert_pem:String::new(),client_key_pem:String::new()};
+            assert!(p.endpoint().is_err());
+        }
+    }
+}
