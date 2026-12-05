@@ -177,6 +177,96 @@ pub fn verify(path:&Path,password:&[u8])->io::Result<Report>{
     let payload=backup::open(&read_envelope(path)?,password)?;
     validate(&parse(&payload)?,payload.len())
 }
+/// An authenticated read-only session. Holds only the bounded decrypted
+/// snapshot in memory. It neither modifies the vault nor materializes a store.
+pub struct ReadSession{payload:Zeroizing<Vec<u8>>,report:Report}
+impl ReadSession{
+    pub fn open(path:&Path,password:&[u8])->io::Result<Self>{
+        let payload=backup::open(&read_envelope(path)?,password)?;
+        let report=validate(&parse(&payload)?,payload.len())?;
+        Ok(Self{payload,report})
+    }
+    pub fn report(&self)->&Report{&self.report}
+    pub fn browse(&self,offset:usize,limit:usize)->io::Result<crate::library::Page>{
+        if limit==0||limit>100||offset>MAX_ENTRIES{return Err(invalid("invalid page bounds"));}
+        let snapshot=parse(&self.payload)?;
+        let mut entries=Vec::new();
+        for (&id,&bytes) in snapshot.revisions.iter().skip(offset).take(limit){
+            let r:SignedRevision=serde_json::from_slice(bytes).map_err(io::Error::other)?;
+            let attachment=crate::attachments::is_attachment(&r.revision);
+            entries.push(crate::library::Entry{id:id.into(),title:r.revision.title,
+                author:crate::identity::fingerprint(&r.author),parents:r.revision.parents.len(),
+                sources:r.revision.sources.iter().filter(|s|s.as_str()!=crate::attachments::MARKER).count(),attachment});
+        }
+        Ok(crate::library::Page{total:snapshot.revisions.len(),offset,entries})
+    }
+    pub fn read(&self,id:&str)->io::Result<crate::reader::Document>{
+        if !valid_id(id){return Err(invalid("invalid revision ID"));}
+        let snapshot=parse(&self.payload)?;
+        let r:SignedRevision=serde_json::from_slice(snapshot.revisions.get(id).ok_or_else(||invalid("revision not found"))?).map_err(io::Error::other)?;
+        let bytes=snapshot.objects.get(r.revision.object.as_str()).ok_or_else(||invalid("missing revision object"))?;
+        let (kind,text,truncated,length)=if crate::attachments::is_attachment(&r.revision){
+            let m:Manifest=serde_json::from_slice(bytes).map_err(io::Error::other)?;
+            ("attachment",None,false,m.length)
+        }else{
+            match std::str::from_utf8(bytes){
+                Ok(body)=>{
+                    let preview:String=body.chars().take(100_000).collect();
+                    let truncated=preview.len()<body.len();
+                    ("text",Some(preview),truncated,bytes.len() as u64)
+                },
+                Err(_)=>("binary",None,false,bytes.len() as u64)
+            }
+        };
+        Ok(crate::reader::Document{id:id.into(),title:r.revision.title,
+            author:crate::identity::fingerprint(&r.author),
+            sources:r.revision.sources.into_iter().filter(|s|s!=crate::attachments::MARKER).collect(),
+            parents:r.revision.parents,kind,text,truncated,bytes:length})
+    }
+    pub fn search(&self,query:&str,limit:usize)->io::Result<Vec<crate::search::Hit>>{
+        if limit==0||limit>100{return Err(invalid("invalid search limit"));}
+        let terms=crate::search::query_terms(query)?;
+        if terms.is_empty(){return Ok(Vec::new());}
+        let snapshot=parse(&self.payload)?;
+        let mut hits=Vec::new();
+        let mut work=0usize;
+        for (&id,&raw) in &snapshot.revisions{
+            let r:SignedRevision=serde_json::from_slice(raw).map_err(io::Error::other)?;
+            let bytes=snapshot.objects.get(r.revision.object.as_str()).ok_or_else(||invalid("missing revision object"))?;
+            // Repeated references can multiply the cost of UTF-8 validation.
+            // Reject excessive total work instead of silently returning partial results.
+            work=work.checked_add(raw.len()+bytes.len()).ok_or_else(||invalid("search work overflow"))?;
+            if work>256*1024*1024{return Err(invalid("vault search work limit exceeded"));}
+            if let Some(hit)=crate::search::rank(id.into(),r,bytes,&terms){hits.push(hit);}
+        }
+        hits.sort_by(|a,b|b.score.cmp(&a.score).then(a.id.cmp(&b.id)));
+        hits.truncate(limit);
+        Ok(hits)
+    }
+}
+
+/// Hidden terminal query and passphrase input; explicit JSON results on stdout.
+pub fn query_interactive(path:&Path,action:&str,args:&[String])->io::Result<serde_json::Value>{
+    let password=Zeroizing::new(rpassword::prompt_password("Library vault passphrase: ")?);
+    let session=ReadSession::open(path,password.as_bytes())?;
+    let value=match (action,args){
+        ("browse",[offset,limit])=>serde_json::to_value(session.browse(
+            offset.parse().map_err(|_|invalid("invalid offset"))?,
+            limit.parse().map_err(|_|invalid("invalid limit"))?)?),
+        ("read",[id])=>serde_json::to_value(session.read(id)?),
+        ("search",[limit])=>{
+            let query=Zeroizing::new(rpassword::prompt_password("Private search query (hidden): ")?);
+            serde_json::to_value(session.search(&query,limit.parse().map_err(|_|invalid("invalid limit"))?)?)
+        },
+        _=>return Err(invalid("invalid vault query arguments")),
+    }.map_err(io::Error::other)?;
+    // Bound terminal response size independently of the encrypted file size.
+    if serde_json::to_vec(&value).map_err(io::Error::other)?.len()>8*1024*1024{
+        return Err(invalid("vault response too large; use a smaller page"));
+    }
+    Ok(value)
+}
+
 pub fn restore(path:&Path,target:&Path,password:&[u8])->io::Result<Report>{
     let target=new_path(target)?;
     let payload=backup::open(&read_envelope(path)?,password)?;
@@ -243,6 +333,26 @@ mod tests{
         let report=create(&root,&vault,PASS).unwrap();
         assert_eq!(report.revisions,2);assert_eq!(report.attachment_revisions,1);
         assert_eq!(verify(&vault,PASS).unwrap(),report);
+        let before=fs::read(&vault).unwrap();
+        let session=ReadSession::open(&vault,PASS).unwrap();
+        assert_eq!(session.report(),&report);
+        let page=session.browse(0,1).unwrap();assert_eq!(page.total,2);assert_eq!(page.entries.len(),1);
+        assert_eq!(session.browse(1,1).unwrap().entries.len(),1);
+        assert!(session.browse(0,101).is_err());
+        let document=session.read(&first).unwrap();
+        assert_eq!(document.text.as_deref(),Some("private science marker"));
+        assert_eq!(document.sources,vec!["https://example.org/evidence"]);
+        let document=session.read(&second).unwrap();
+        assert_eq!(document.kind,"attachment");assert_eq!(document.bytes,16);
+        assert_eq!(document.parents,vec![first.clone()]);
+        assert!(session.read("../private").is_err());
+        let actual=session.search("science",10).unwrap();
+        let ordinary=crate::search::search(&h,"science",10).unwrap();
+        assert_eq!(serde_json::to_value(actual).unwrap(),serde_json::to_value(ordinary).unwrap());
+        assert!(session.search("not-found-zz",10).unwrap().is_empty());
+        assert!(session.search("science",0).is_err());
+        assert_eq!(fs::read(&vault).unwrap(),before);
+        assert!(!destination.exists());
         assert!(!fs::read(&vault).unwrap().windows(22).any(|w|w==b"private science marker"));
         assert!(create(&root,&vault,PASS).is_err());
         assert_eq!(restore(&vault,&destination,PASS).unwrap(),report);
@@ -261,8 +371,10 @@ mod tests{
         let key=SigningKey::from_bytes(&[34;32]);let first=publish(&h,&key,"first",vec![]);
         let second=publish(&h,&key,"second",vec![first.clone()]);
         let vault=t.path().join("vault");create(&root,&vault,PASS).unwrap();
+        assert!(ReadSession::open(&vault,b"wrong password fixture").is_err());
         let dest=t.path().join("dest");assert!(restore(&vault,&dest,b"wrong password fixture").is_err());assert!(!dest.exists());
         let mut data=fs::read(&vault).unwrap();let last=data.len()-1;data[last]^=1;fs::write(&vault,data).unwrap();
+        assert!(ReadSession::open(&vault,PASS).is_err());
         assert!(restore(&vault,&dest,PASS).is_err());assert!(!dest.exists());
         fs::remove_file(h.revisions.join(first)).unwrap();
         assert!(h.read(&second).is_ok());

@@ -15,7 +15,7 @@ fn tokens(text:&str)->BTreeSet<String>{
 fn stop(s:&str)->bool{
     matches!(s,"the"|"a"|"an"|"is"|"of"|"in"|"and"|"to"|"what"|"how"|"le"|"la"|"les"|"un"|"une"|"des"|"de"|"du"|"et"|"est"|"que"|"quoi"|"comment"|"pour"|"dans"|"en")
 }
-fn query_terms(query:&str)->io::Result<BTreeSet<String>>{
+pub(crate) fn query_terms(query:&str)->io::Result<BTreeSet<String>>{
     if query.len()>4096{return Err(invalid("query exceeds limit"));}
     let all=tokens(query);
     if all.len()>64{return Err(invalid("too many query terms"));}
@@ -36,14 +36,8 @@ fn excerpt(body:&str,terms:&BTreeSet<String>)->(String,Option<usize>){
     let b=words[end-1].as_ptr() as usize-body.as_ptr() as usize+words[end-1].len();
     (body[a..b].chars().take(240).collect(),Some(a))
 }
-pub fn search(h:&History,query:&str,limit:usize)->io::Result<Vec<Hit>>{
-    let terms=query_terms(query)?;
-    if terms.is_empty()||limit==0{return Ok(vec![]);}
-    let mut hits=Vec::new();
-    for id in list(&h.revisions)?{
-        let r=h.read(&id)?;
-        let bytes=get(&h.objects,&r.revision.object)?;
-        let body:String=if attachments::is_attachment(&r.revision){String::new()}else{std::str::from_utf8(&bytes).unwrap_or("").chars().take(200_000).collect()};
+pub(crate) fn rank(id:String,r:crate::knowledge::SignedRevision,bytes:&[u8],terms:&BTreeSet<String>)->Option<Hit>{
+        let body:String=if attachments::is_attachment(&r.revision){String::new()}else{std::str::from_utf8(bytes).unwrap_or("").chars().take(200_000).collect()};
         let title=tokens(&r.revision.title);
         let text=tokens(&body);
         let sources=tokens(&r.revision.sources.iter().filter(|s|s.as_str()!=attachments::MARKER).cloned().collect::<Vec<_>>().join(" "));
@@ -54,8 +48,18 @@ pub fn search(h:&History,query:&str,limit:usize)->io::Result<Vec<Hit>>{
         let score=4*title_hits+2*text_hits+source_hits+3*coverage;
         if score>0{
             let (excerpt,excerpt_byte_offset)=excerpt(&body,&terms);
-            hits.push(Hit{id,title:r.revision.title,score,excerpt,excerpt_byte_offset,author_fingerprint:crate::identity::fingerprint(&r.author)});
+            return Some(Hit{id,title:r.revision.title,score,excerpt,excerpt_byte_offset,author_fingerprint:crate::identity::fingerprint(&r.author)});
         }
+        None
+}
+pub fn search(h:&History,query:&str,limit:usize)->io::Result<Vec<Hit>>{
+    let terms=query_terms(query)?;
+    if terms.is_empty()||limit==0{return Ok(vec![]);}
+    let mut hits=Vec::new();
+    for id in list(&h.revisions)?{
+        let r=h.read(&id)?;
+        let bytes=get(&h.objects,&r.revision.object)?;
+        if let Some(hit)=rank(id,r,&bytes,&terms){hits.push(hit);}
     }
     hits.sort_by(|a,b|b.score.cmp(&a.score).then(a.id.cmp(&b.id)));
     hits.truncate(limit.min(100));
