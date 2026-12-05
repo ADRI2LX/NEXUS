@@ -12,8 +12,8 @@ SHELL=Template("""<!doctype html><html lang="en"><head><meta charset="utf-8"><me
 $css
 </style></head><body><div class="shell"><aside><div><div class="brand"><span class="mark">N</span>NEXUS</div><small>Knowledge without boundaries</small></div><div class="eyebrow">Workspace</div><nav aria-label="Main navigation">$nav</nav><div class="sidefoot"><span class="statusdot"></span>Local workspace<br><small>Offline-first · local workspace</small></div></aside><main><header class="top"><span class="muted">Workspace / $title</span><span class="pill">Local · $version</span></header>$content<footer class="foot">NEXUS · Signatures establish integrity, not factual truth.</footer></main></div></body></html>""")
 STYLE=resource('tools/workspace.css').read_text(encoding='utf-8')
-NAV=[("/","Overview"),("/library","Library"),("/assistant","Assistant"),("/verification","Verification"),("/integrity","Integrity"),("/network","Network"),("/translate","Translate"),("/models","AI models")]
-ICONS={"/":"⌂","/library":"▤","/assistant":"✧","/verification":"∑","/integrity":"✓","/network":"◎","/translate":"文","/models":"◈","/compose":"＋","/ide":"▱"}
+NAV=[("/","Overview"),("/library","Library"),("/assistant","Assistant"),("/verification","Verification"),("/integrity","Integrity"),("/network","Network"),("/translate","Translate"),("/models","AI models"),("/updates","Updates")]
+ICONS={"/":"⌂","/library":"▤","/assistant":"✧","/verification":"∑","/integrity":"✓","/network":"◎","/translate":"文","/models":"◈","/compose":"＋","/ide":"▱","/updates":"↻"}
 def page(title,route,content,version,publishing_enabled=False,ide_enabled=False):
     nav="".join('<a href="'+p+'"'+(' class="active" aria-current="page"' if p==route or (p=='/ide' and route in ('/ide/edit','/ide/history')) or (p=='/library' and route in ('/document','/revision','/provenance')) else '')+'><span class="navicon" aria-hidden="true">'+ICONS[p]+'</span>'+n+'</a>' for p,n in NAV+([('/ide','Projects')] if ide_enabled else [])+([('/compose','Publish')] if publishing_enabled else []))
     return SHELL.substitute(title=esc(title),nav=nav,content=content,version=esc(version),css=STYLE)
@@ -112,4 +112,11 @@ def quote_view(ident,quote,report):
         body+='<div class="panel"><h2>'+("Exact quotation found" if report["exact_match"] else "Exact quotation not found")+'</h2><p>'+esc(report["verdict"])+'</p><small>Source author: '+esc(report["source_author"])+'</small>'
         if report["exact_match"]:body+='<p>Byte offset: '+esc(report["byte_offset"])+'</p><pre>'+esc(report["context"])+'</pre>'
         body+='</div>'
+    return body
+
+def updates(version,csrf,result=None,error=None):
+    body='<h1>Application updates</h1><p class="muted">Installed engine: '+esc(version)+'</p><div class="panel"><h2>Official releases</h2><p>Open GitHub manually when Internet access is available. No automatic download or installation.</p><a href="https://github.com/ADRI2LX/NEXUS/releases" rel="noreferrer">Open official Releases page</a></div><div class="panel"><h2>Verify signed release metadata offline</h2><p>Obtain the full release signer fingerprint independently. A valid manifest does not prove the downloaded package matches it. There is no built-in production release key yet.</p><form class="fields" method="post" action="/updates"><input type="hidden" name="csrf" value="'+esc(csrf)+'"><label>Trusted signer fingerprint<input name="signer" maxlength="64" required></label><label>Platform<select name="platform"><option>windows</option><option>linux</option><option>macos</option><option>web</option><option>android</option><option>ios</option></select></label><label>Signed manifest JSON<textarea name="manifest" rows="8" maxlength="16384" required></textarea></label><button>Verify manifest</button></form></div>'
+    if error:body+='<div class="notice">'+esc(error)+'</div>'
+    if result:
+        body+='<div class="panel"><h2>'+esc(result["status"].replace("_"," "))+'</h2><p>'+esc(result["version"])+' · '+esc(result["platform"])+' · '+esc(result["artifact"])+'</p><small>BLAKE3</small><pre>'+esc(result["blake3"])+'</pre><p>Package not verified. Use verify-update-package before manual installation.</p></div>'
     return body

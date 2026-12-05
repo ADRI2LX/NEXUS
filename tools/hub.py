@@ -87,7 +87,7 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
             self.send_header("Content-Type","text/html; charset=utf-8")
             self.send_header("Content-Length",str(len(data)))
             self.send_header("Cache-Control","no-store")
-            self.send_header("Referrer-Policy","same-origin" if route in ("/compose","/ide","/ide/edit","/ide/history") else "no-referrer")
+            self.send_header("Referrer-Policy","same-origin" if route in ("/compose","/ide","/ide/edit","/ide/history","/updates") else "no-referrer")
             self.send_header("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
             self.send_header("X-Content-Type-Options","nosniff")
             self.end_headers()
@@ -128,7 +128,32 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
             except (KeyError,ValueError,OSError,ide_store.sqlite3.Error):
                 self.send_error(400,"Workspace operation rejected");return
             self.send_response(303);self.send_header("Location",location);self.send_header("Cache-Control","no-store");self.send_header("Content-Length","0");self.end_headers()
+        def update_post(self):
+            host=self.headers.get("Host")
+            if host not in {f"127.0.0.1:{self.server.server_port}",f"localhost:{self.server.server_port}"} or self.headers.get("Origin")!="http://"+host or self.headers.get("Sec-Fetch-Site")=="cross-site":
+                self.send_error(403);return
+            if self.headers.get_content_type()!="application/x-www-form-urlencoded" or self.headers.get("Transfer-Encoding"):
+                self.send_error(415);return
+            try:
+                length=int(self.headers.get("Content-Length","0"))
+                if not 0<length<=65536:raise ValueError("size")
+                self.connection.settimeout(15);raw=self.rfile.read(length)
+                if len(raw)!=length:raise ValueError("incomplete")
+                form=parse_qs(raw.decode("utf-8"),max_num_fields=4,keep_blank_values=True,errors="strict")
+                if set(form)!={"csrf","signer","platform","manifest"} or any(len(v)!=1 for v in form.values()):raise ValueError("form")
+                if not secrets.compare_digest(form["csrf"][0],csrf):self.send_error(403);return
+                signer,platform,manifest=(form[k][0] for k in ("signer","platform","manifest"))
+                if not api.ID.fullmatch(signer) or platform not in ("windows","linux","macos","web","android","ios") or len(manifest.encode("utf-8"))>16384:raise ValueError("manifest")
+                import tempfile
+                with tempfile.TemporaryDirectory() as tmp:
+                    path=pathlib.Path(tmp)/"manifest.json";path.write_bytes(manifest.encode("utf-8"))
+                    checked=run("check-update",str(path),signer,version,platform)
+                content=workspace.updates(version,csrf,checked)
+            except (OSError,ValueError,subprocess.SubprocessError):
+                self.html_response(400,workspace.page("Updates","/updates",workspace.updates(version,csrf,error="Invalid or untrusted update manifest."),version,publishing_enabled=signing_key is not None,ide_enabled=ide is not None),"/updates");return
+            self.html_response(200,workspace.page("Updates","/updates",content,version,publishing_enabled=signing_key is not None,ide_enabled=ide is not None),"/updates")
         def do_POST(self):
+            if self.path=="/updates":return self.update_post()
             if self.path=="/ide":return self.ide_post()
             allowed_hosts={f"127.0.0.1:{self.server.server_port}",f"localhost:{self.server.server_port}"}
             host=self.headers.get("Host")
@@ -249,6 +274,9 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
                         except (OSError,ValueError,KeyError,TypeError):classification={"message":"No approved classifier available or input rejected."}
                     content=workspace.models(registry.inventory(registry_root),registry.active(registry_root),classification)
                     title="AI models"
+                elif route=="/updates":
+                    content=workspace.updates(version,csrf)
+                    title="Updates"
                 elif route=="/network":
                     rows=run("peer-list",str(peer_registry)) if peer_registry is not None else None
                     content=workspace.network(rows)
