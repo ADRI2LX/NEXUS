@@ -23,6 +23,8 @@ fn library_json(input:&[u8])->Option<Vec<u8>>{
     let store=nexus_knowledge::store::Store::open(&base.join("signed-library")).ok()?;
     store.migrate(&base.join("signed-text.json")).ok()?;
     let result=match r["action"].as_str()?{
+        "search"=>serde_json::to_value(store.search(r["capsule"].as_str()?).ok()?).ok()?,
+        "ancestry"=>serde_json::to_value(store.ancestry(r["id"].as_str()?).ok()?).ok()?,
         "list"=>serde_json::to_value(store.list().ok()?).ok()?,
         "read"=>serde_json::to_value(store.read(r["id"].as_str()?).ok()?).ok()?,
         "import"=>serde_json::json!({"id":store.import(r["capsule"].as_str()?.as_bytes()).ok()?}),

@@ -353,3 +353,6 @@ A private sender profile contains an explicit local IPv4 bind, CA PEM, server ce
 
 ## v0.86: bidirectional native mobile sharing
 Android and iOS can explicitly serve a selected signed document to an independently approved receiver using the existing pinned mutual TLS protocol. Native screen loads a private sender profile, confirms receiver pin and runs the bounded session off the UI thread. No automatic exposure of the library, persistent listener or receiver import acknowledgment. Mobile and desktop versions aligned to 0.86.0, signed update checker retained. Full graph sync and physical trials remain pending.
+
+## v0.87: verified mobile full-text memory
+Mobile search now retrieves signed text and titles with case/accent normalization, all-term matching and title-weighted ranking. Every candidate is verified before searching. Local ancestry inspection traverses verified stored parent revisions, distinguishes missing from corrupted data and reports completeness. Native controls expose both functions. This is lexical retrieval, not neural semantic search or factual verification. Tests cover multilingual search and missing ancestors.

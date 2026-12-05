@@ -32,7 +32,8 @@ struct SignedTextView: View {
         busy = true
         defer { busy = false }
         do {
-            let data = try await Task.detached { try Self.request("list") }.value
+            let q=query.trimmingCharacters(in:.whitespacesAndNewlines)
+            let data = try await Task.detached { try Self.request(q.isEmpty ? "list" : "search",capsule:q) }.value
             entries = try JSONDecoder().decode([Entry].self,from:data)
             message = "\(entries.count) / 128 documents"
         } catch { message = "Bibliothèque indisponible ou contrôle d’intégrité échoué." }
@@ -45,10 +46,11 @@ struct SignedTextView: View {
                 Button("Exporter la bibliothèque (1 Mio max.)") { exportId = ""; exportWarning = true }.disabled(busy || entries.isEmpty)
                 Text("Bibliothèque locale immuable. Chaque lecture vérifie la signature et le contenu, pas la vérité ni les ancêtres absents.").font(.footnote)
                 Text(message).font(.caption)
-                TextField("Rechercher les titres",text:$query)
+                TextField("Rechercher textes et titres",text:$query)
+                Button("Rechercher") { Task { await load() } }.disabled(busy)
             }
             Section("Documents signés") {
-                ForEach(entries.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }) { entry in
+                ForEach(entries) { entry in
                     Button(entry.title.isEmpty ? entry.id : entry.title) {
                         do { document = try JSONDecoder().decode(Document.self,from:Self.request("read",id:entry.id)) }
                         catch { message = "Signature ou contenu invalide." }
@@ -60,6 +62,10 @@ struct SignedTextView: View {
                     Text(document.text).textSelection(.enabled)
                     Text("Auteur : " + document.author).font(.footnote).textSelection(.enabled)
                     Text(document.id).font(.caption).textSelection(.enabled)
+                    Button("Vérifier l’historique local") {
+                        do { let report=try JSONSerialization.jsonObject(with:Self.request("ancestry",id:document.id)) as? [String:Any];message="\(report?["verified_revisions"] as? Int ?? 0) révisions vérifiées · \((report?["missing_parents"] as? [String])?.count ?? 0) ancêtres absents" }
+                        catch { message="Vérification de l’historique échouée." }
+                    }.disabled(busy)
                     NavigationLink("Partager directement ce document") { DirectSendView(id:document.id,title:document.title) }.disabled(busy)
                     Button("Exporter ce document signé") { exportId = document.id; exportWarning = true }.disabled(busy)
                 }

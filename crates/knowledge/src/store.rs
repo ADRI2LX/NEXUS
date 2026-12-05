@@ -2,11 +2,21 @@
 use super::{inspect_capsule,valid_id,CapsuleView,MAX_CAPSULE};
 use std::{fs,io::{self,Read,Write},path::{Path,PathBuf}};
 use serde::Serialize;
+use unicode_normalization::{UnicodeNormalization,char::is_combining_mark};
+use std::collections::{BTreeMap,BTreeSet};
 const MAX_DOCS:usize=128;
 fn invalid(msg:&str)->io::Error{io::Error::new(io::ErrorKind::InvalidData,msg)}
 #[derive(Serialize)]
 pub struct Entry{pub id:String,pub title:String,pub author:String}
 pub struct Store{root:PathBuf}
+#[derive(Serialize)]
+pub struct Match{pub id:String,pub title:String,pub author:String,pub score:usize}
+#[derive(Serialize)]
+pub struct Ancestry{pub id:String,pub verified_revisions:usize,pub missing_parents:Vec<String>,pub ancestry_complete:bool}
+fn tokens(s:&str)->BTreeSet<String>{
+    let normalized:String=s.nfkd().filter(|c|!is_combining_mark(*c)).flat_map(char::to_lowercase).collect();
+    normalized.split(|c:char|!c.is_alphanumeric()).filter(|s|!s.is_empty()).map(str::to_owned).collect()
+}
 fn read(path:&Path)->io::Result<Vec<u8>>{
     let m=fs::symlink_metadata(path)?;
     if !m.is_file()||m.len()>MAX_CAPSULE as u64{return Err(invalid("invalid capsule file"));}
@@ -39,6 +49,41 @@ impl Store{
         let mut result=Vec::new();
         for id in self.ids()?{let d=self.read(&id)?;result.push(Entry{id:d.id,title:d.title,author:d.author});}
         result.sort_by(|a,b|a.title.cmp(&b.title).then(a.id.cmp(&b.id)));Ok(result)
+    }
+    /// Bounded full-text retrieval over verified local text; no model or network needed.
+    pub fn search(&self,query:&str)->io::Result<Vec<Match>>{
+        if query.len()>800{return Err(invalid("query too long"));}
+        let terms=tokens(query);if terms.is_empty()||terms.len()>32{return Err(invalid("invalid query"));}
+        let mut hits=Vec::new();
+        for id in self.ids()?{
+            let d=self.read(&id)?;
+            let title=tokens(&d.title);let body=tokens(&d.text);
+            if !terms.iter().all(|t|title.contains(t)||body.contains(t)){continue;}
+            let score=terms.intersection(&title).count()*3+terms.intersection(&body).count();
+            hits.push(Match{id:d.id,title:d.title,author:d.author,score});
+        }
+        hits.sort_by(|a,b|b.score.cmp(&a.score).then(a.title.cmp(&b.title)).then(a.id.cmp(&b.id)));
+        Ok(hits)
+    }
+    /// Verify all locally available ancestors; absence is distinct from corruption.
+    pub fn ancestry(&self,id:&str)->io::Result<Ancestry>{
+        let available:BTreeSet<_>=self.ids()?.into_iter().collect();
+        if !available.contains(id){return Err(invalid("unknown revision"));}
+        let mut pending=vec![id.to_owned()];let mut graph=BTreeMap::new();let mut missing=BTreeSet::new();
+        while let Some(next)=pending.pop(){
+            if graph.contains_key(&next)||missing.contains(&next){continue;}
+            if !available.contains(&next){missing.insert(next);continue;}
+            let d=self.read(&next)?;
+            pending.extend(d.parents.iter().cloned());graph.insert(next,d.parents);
+        }
+        let count=graph.len();
+        let mut known=missing.clone();
+        while !graph.is_empty(){
+            let ready:Vec<_>=graph.iter().filter(|(_,p)|p.iter().all(|id|known.contains(id))).map(|(id,_)|id.clone()).collect();
+            if ready.is_empty(){return Err(invalid("cyclic ancestry"));}
+            for id in ready{graph.remove(&id);known.insert(id);}
+        }
+        Ok(Ancestry{id:id.into(),verified_revisions:count,ancestry_complete:missing.is_empty(),missing_parents:missing.into_iter().collect()})
     }
     pub fn import(&self,data:&[u8])->io::Result<String>{
         let d=inspect_capsule(data).ok_or_else(||invalid("invalid capsule"))?;
@@ -99,6 +144,21 @@ mod tests{
     fn capsule(text:&str)->Vec<u8>{
         let signed=SignedRevision::sign(Revision{title:text.into(),object:blake3::hash(text.as_bytes()).to_hex().to_string(),parents:vec![],sources:vec![]},&SigningKey::from_bytes(&[3;32]));
         serde_json::to_vec(&Capsule{format:"nexus-text-capsule-v1".into(),id:signed.id(),signed,text:text.into()}).unwrap()
+    }
+    #[test]
+    fn search_and_local_ancestry(){
+        let t=tempfile::tempdir().unwrap();let store=Store::open(t.path()).unwrap();
+        let parent=store.import(&capsule("Éducation")).unwrap();
+        let key=SigningKey::from_bytes(&[3;32]);let text="L’eau et les sciences";
+        let child=SignedRevision::sign(Revision{title:"Cours".into(),object:blake3::hash(text.as_bytes()).to_hex().to_string(),parents:vec![parent.clone()],sources:vec![]},&key);
+        let id=child.id();let data=serde_json::to_vec(&crate::Capsule{format:"nexus-text-capsule-v1".into(),id:id.clone(),signed:child,text:text.into()}).unwrap();
+        store.import(&data).unwrap();
+        assert_eq!(store.search("education").unwrap()[0].id,parent);
+        assert_eq!(store.search("EAU sciences").unwrap()[0].id,id);
+        assert!(store.search("absent").unwrap().is_empty());
+        assert!(store.ancestry(&id).unwrap().ancestry_complete);
+        fs::remove_file(t.path().join(format!("{parent}.json"))).unwrap();
+        let report=store.ancestry(&id).unwrap();assert!(!report.ancestry_complete);assert_eq!(report.missing_parents,vec![parent]);
     }
     #[test]
     fn migration_multiple_dedup_reopen_and_tamper(){

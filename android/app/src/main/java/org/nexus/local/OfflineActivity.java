@@ -245,6 +245,9 @@ public final class OfflineActivity extends Activity {
         TextView details=label(panel,tr("Author: ","Auteur : ")+doc.getString("author")+"\n"+doc.getString("id")+"\n\n"+doc.getString("text"),15,INK,false);
         details.setTextIsSelectable(true);
         String revisionId=doc.getString("id");
+        button(panel,tr("Verify local ancestry","Vérifier l’historique local"),()->{
+            try{org.json.JSONObject r=new org.json.JSONObject(NativeCompute.library(getFilesDir(),"ancestry",revisionId,""));new AlertDialog.Builder(this).setMessage(r.getInt("verified_revisions")+tr(" verified revisions; missing ancestors: "," révisions vérifiées ; ancêtres absents : ")+r.getJSONArray("missing_parents").length()).setPositiveButton("OK",null).show();}catch(Exception e){Toast.makeText(this,tr("Ancestry verification failed","Vérification de l’historique échouée"),Toast.LENGTH_LONG).show();}
+        });
         button(panel,tr("Export this signed document","Exporter ce document signé"),()->exportSignedBundle(revisionId));
         button(panel,tr("Share this document directly","Partager ce document directement"),()->{
             selectedForSend=revisionId;
@@ -256,37 +259,36 @@ public final class OfflineActivity extends Activity {
     private void openCapsule(){
         LinearLayout panel=column();
         label(panel,tr("Signed local library · up to 128 documents","Bibliothèque signée locale · 128 documents maximum"),16,INK,true);
-        EditText search=field(panel,tr("Search titles","Rechercher les titres"),"",200);
+        EditText search=field(panel,tr("Search text and titles","Rechercher textes et titres"),"",200);
         LinearLayout rows=column();panel.addView(rows);
         ScrollView scroll=new ScrollView(this);scroll.addView(panel);
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle(tr("Signed knowledge","Connaissances signées")).setView(scroll).setPositiveButton(tr("Close","Fermer"),null).create();
         TextView status=label(rows,tr("Verifying library…","Vérification de la bibliothèque…"),14,MUTED,false);
         dialog.show();
-        new Thread(()->{
-            try{
-                org.json.JSONArray entries=new org.json.JSONArray(NativeCompute.library(getFilesDir(),"list","",""));
-                runOnUiThread(()->{
-                    if(isDestroyed()||!dialog.isShowing())return;
-                    Runnable render=()->{
-                        rows.removeAllViews();
-                        String q=search.getText().toString().toLowerCase(java.util.Locale.ROOT);
-                        int count=0;
+        Runnable refresh=()->{
+            final String q=search.getText().toString().trim();search.setEnabled(false);
+            rows.removeAllViews();label(rows,tr("Verifying…","Vérification…"),14,MUTED,false);
+            new Thread(()->{
+                try{
+                    org.json.JSONArray entries=new org.json.JSONArray(NativeCompute.library(getFilesDir(),q.isEmpty()?"list":"search","",q));
+                    runOnUiThread(()->{
+                        if(isDestroyed()||!dialog.isShowing())return;
+                        rows.removeAllViews();search.setEnabled(true);
                         for(int i=0;i<entries.length();i++){
                             org.json.JSONObject entry=entries.optJSONObject(i);if(entry==null)continue;
                             String title=entry.optString("title"),id=entry.optString("id");
-                            if(!title.toLowerCase(java.util.Locale.ROOT).contains(q))continue;
-                            count++;
                             button(rows,title.isEmpty()?id:title,()->{
                                 try{showCapsule(new org.json.JSONObject(NativeCompute.library(getFilesDir(),"read",id,"")));}
                                 catch(Exception e){Toast.makeText(this,tr("Verification failed","Vérification échouée"),Toast.LENGTH_LONG).show();}
                             });
                         }
-                        if(count==0)label(rows,tr("No matching documents","Aucun document correspondant"),14,MUTED,false);
-                    };
-                    button(panel,tr("Search","Rechercher"),render);render.run();
-                });
-            }catch(Exception e){runOnUiThread(()->{if(!isDestroyed()&&dialog.isShowing())status.setText(tr("Library unavailable or integrity check failed","Bibliothèque indisponible ou contrôle d’intégrité échoué"));});}
-        },"nexus-signed-library").start();
+                        if(entries.length()==0)label(rows,tr("No matching documents","Aucun document correspondant"),14,MUTED,false);
+                    });
+                }catch(Exception e){runOnUiThread(()->{if(!isDestroyed()&&dialog.isShowing()){search.setEnabled(true);rows.removeAllViews();label(rows,tr("Library verification or search failed","Vérification ou recherche échouée"),14,MUTED,false);}});}
+            },"nexus-signed-search").start();
+        };
+        button(panel,tr("Search text and titles","Rechercher textes et titres"),()->{if(search.isEnabled())refresh.run();});
+        refresh.run();
     }
     private void updateDialog(){
         LinearLayout panel=column();
