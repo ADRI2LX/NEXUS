@@ -45,7 +45,11 @@ def document_html(doc):
     parents="".join('<li><a href="/document?id='+esc(parent)+'">'+esc(parent)+'</a></li>' for parent in doc["parents"] if len(parent)==64 and all(c in "0123456789abcdef" for c in parent))
     return '<p><a href="/">Back</a></p>'+heading+body+"<h3>Declared sources</h3><ul>"+sources+"</ul><h3>Parent revisions</h3><ul>"+parents+"</ul>"
 
-def make_handler(binary, library, model=None, model_registry=None, embedding_index=None, embedding_model=None, publish_key=None, trust_policy=None, trusted_only=False, workspace_db=None):
+def make_handler(binary, library, model=None, model_registry=None, embedding_index=None, embedding_model=None, publish_key=None, trust_policy=None, trusted_only=False, workspace_db=None, peer_registry=None):
+    if peer_registry is not None:
+        peer_registry=pathlib.Path(peer_registry).absolute()
+        if peer_registry.is_symlink() or not peer_registry.is_file() or peer_registry.resolve().is_relative_to(pathlib.Path(library).resolve()):raise ValueError("peer registry must be a private regular file outside the library")
+        peer_registry=peer_registry.resolve()
     ide=ide_store.Store(workspace_db,library) if workspace_db else None
     if trusted_only and trust_policy is None:raise ValueError("trusted-only requires policy")
     signing_key=publishing.key_path(publish_key,library) if publish_key else None
@@ -246,7 +250,8 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
                     content=workspace.models(registry.inventory(registry_root),registry.active(registry_root),classification)
                     title="AI models"
                 elif route=="/network":
-                    content=workspace.network()
+                    rows=run("peer-list",str(peer_registry)) if peer_registry is not None else None
+                    content=workspace.network(rows)
                     title="Network"
                 elif route=="/quote":
                     rid=api.one(params,"id","");quote=api.one(params,"quote","")
@@ -298,8 +303,9 @@ def main():
     parser.add_argument("--trust-policy",type=pathlib.Path)
     parser.add_argument("--trusted-only",action="store_true")
     parser.add_argument("--workspace-db",type=pathlib.Path,help="Enable private editable project workspace")
+    parser.add_argument("--peer-registry",type=pathlib.Path,help="Optional read-only display of an existing local device registry")
     args=parser.parse_args()
-    server=HTTPServer(("127.0.0.1",args.port),make_handler(args.binary.resolve(strict=True),args.library.resolve(),args.model,args.model_registry,args.embedding_index,args.embedding_model,args.publish_key,args.trust_policy,args.trusted_only,args.workspace_db))
+    server=HTTPServer(("127.0.0.1",args.port),make_handler(args.binary.resolve(strict=True),args.library.resolve(),args.model,args.model_registry,args.embedding_index,args.embedding_model,args.publish_key,args.trust_policy,args.trusted_only,args.workspace_db,args.peer_registry))
     print(f"NEXUS Hub: http://127.0.0.1:{server.server_port}")
     server.serve_forever()
 

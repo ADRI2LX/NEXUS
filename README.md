@@ -307,3 +307,6 @@ Explicitly approve a peer with `nexus peer-approve DB ID CERT_FINGERPRINT LABEL 
 
 ## v0.74: shared native LAN discovery
 Desktop and embedded mobile Rust now share crates/discovery. Android and iOS have opt-in native screens for discovery at a known private IPv4 UDP endpoint. Scan runs off the UI thread, has a two-second receive window and verifies fresh signed replies in Rust. Displays full identity and certificate fingerprints, never automatically approves or connects. Mobile uses unicast only (no multicast entitlement, broadcast, Bluetooth or Wi-Fi Direct). iOS local network permission is declared. Native knowledge exchange and persistent mobile approval are not yet integrated. CI checks shared protocol and invalid ABI input and builds Android/iOS; physical device networking still requires validation.
+
+## v0.75: visual peer registry
+Run the web or desktop launcher with --peer-registry PATH to an existing private registry outside the signed library. The Network workspace displays approved/revoked counts, labels, hostnames and complete fingerprints. Reloading reflects CLI changes. This is a read-only view, not live telemetry, automatic pairing or a remote management API. No browser-provided filesystem paths are accepted. Integration tests check escaped labels and revocation refresh on all desktop platforms. Mobile clients remain at 0.74.

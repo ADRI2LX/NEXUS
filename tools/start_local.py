@@ -14,6 +14,7 @@ def main():
     p.add_argument("--model-registry",type=pathlib.Path)
     p.add_argument("--publish-key",type=pathlib.Path)
     p.add_argument("--workspace-db",type=pathlib.Path)
+    p.add_argument("--peer-registry",type=pathlib.Path)
     p.add_argument("--trust-policy",type=pathlib.Path)
     p.add_argument("--trusted-only",action="store_true")
     p.add_argument("--embedding-index",type=pathlib.Path)
@@ -27,6 +28,7 @@ def main():
     else:binary=a.binary.resolve(strict=True)
     a.library.mkdir(parents=True,exist_ok=True)
     command=[sys.executable,str(root/"tools"/"hub.py"),"--binary",str(binary),"--library",str(a.library.resolve()),"--port",str(a.port)]
+    if a.peer_registry:command.extend(["--peer-registry",str(a.peer_registry.absolute())])
     if a.workspace_db:command.extend(["--workspace-db",str(a.workspace_db.resolve())])
     if a.model:command.extend(["--model",a.model])
     if a.publish_key:command.extend(["--publish-key",str(a.publish_key.resolve())])

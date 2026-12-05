@@ -58,8 +58,17 @@ def verification(fields,report,error):
     return body
 def integrity(report):
     return '<h1>Library integrity</h1><div class="grid">'+stat("Objects",report["objects"],"Stored blobs")+stat("Revisions",report["revisions"],"Signed history")+stat("Issues",len(report["issues"]),"Detected by audit")+stat("Unreferenced",report["orphan_objects"],"Informational only")+'</div><div class="panel"><h2>'+("Issues detected" if report["issues"] else "No issues detected by this audit")+'</h2><ul>'+''.join('<li>'+esc(x)+'</li>' for x in report["issues"][:100])+'</ul><p>Not a security certification. Never delete unreferenced objects automatically.</p></div>'
-def network():
-    return '<h1>Network workspace</h1><div class="notice">No live peer telemetry. Configure network engines using the CLI.</div><div class="cards"><article><h3>Signed peer discovery</h3><p>Discover LAN devices without automatically trusting them. Compare the displayed identity and certificate fingerprints via a trusted channel before connecting.</p><code>nexus discover-peers 255.255.255.255:45879 2</code></article><article><h3>Mutual TLS</h3><p>Authenticated encrypted transfer. Use pull-paired-tls with an independently approved certificate fingerprint for selective exchange.</p><code>nexus serve-tls STORE IP:PORT CA CERT KEY</code></article><article><h3>Offline exchange</h3><p>Import signed revisions via a trusted folder or USB.</p><code>nexus sync-history SOURCE DEST</code></article></div>'
+def network(peers=None):
+    body='<h1>Network workspace</h1><div class="notice">No live peer telemetry. Configure network engines using the CLI.</div><div class="cards"><article><h3>Signed peer discovery</h3><p>Discover LAN devices without automatically trusting them. Compare the displayed identity and certificate fingerprints via a trusted channel before connecting.</p><code>nexus discover-peers 255.255.255.255:45879 2</code></article><article><h3>Mutual TLS</h3><p>Authenticated encrypted transfer. Use pull-paired-tls with an independently approved certificate fingerprint for selective exchange.</p><code>nexus serve-tls STORE IP:PORT CA CERT KEY</code></article><article><h3>Offline exchange</h3><p>Import signed revisions via a trusted folder or USB.</p><code>nexus sync-history SOURCE DEST</code></article></div>'
+    if peers is None:
+        return body+'<div class="panel"><h2>Known devices</h2><p>Start the local workspace with --peer-registry pointing to an existing private device registry.</p></div>'
+    approved=sum(not p["revoked"] for p in peers)
+    body+='<div class="panel"><h2>Known devices</h2><p class="muted">Local approvals, not live presence or trust in document authors. Manage approval and revocation using the CLI.</p><div class="grid">'+stat("Approved",approved,"Stored approvals")+stat("Revoked",len(peers)-approved,"Blocked managed access")+'</div>'
+    if not peers:body+='<p>No registered devices.</p>'
+    for p in peers:
+        body+='<article class="ide-file"><h3>'+esc(p["label"])+'</h3><p>'+("Revoked" if p["revoked"] else "Approved")+' · '+esc(p["hostname"])+'</p><small>Identity</small><code style="overflow-wrap:anywhere">'+esc(p["identity"])+'</code><small>TLS certificate</small><code style="overflow-wrap:anywhere">'+esc(p["certificate"])+'</code></article>'
+    return body+'</div>'
+
 
 def provenance(graph):
     body='<h1>Provenance graph</h1><p class="muted">Signed ancestry and repeated declared sources. A shared citation is not independent corroboration.</p><div class="grid">'+stat("Revisions",len(graph["nodes"]),"Signed ancestry")+stat("Edges",len(graph["edges"]),"Parent links")+stat("Shared citations",len(graph["shared_sources"]),"Repeated declarations")+'</div>'
