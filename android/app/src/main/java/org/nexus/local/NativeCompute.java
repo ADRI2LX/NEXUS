@@ -31,8 +31,13 @@ final class NativeCompute {
         return new org.json.JSONObject(new String(result,StandardCharsets.UTF_8));
     }
     static org.json.JSONObject checkUpdate(String manifest,String signer,String current) throws org.json.JSONException {
+        return checkUpdate(manifest,signer,current,null);
+    }
+    static org.json.JSONObject checkUpdate(String manifest,String signer,String current,java.io.File path) throws org.json.JSONException {
         if(!LOADED)throw new IllegalStateException("Rust kernel unavailable");
-        byte[] input=new org.json.JSONObject().put("manifest",manifest).put("signer",signer).put("current",current).put("platform","android").toString().getBytes(StandardCharsets.UTF_8);
+        org.json.JSONObject request=new org.json.JSONObject().put("manifest",manifest).put("signer",signer).put("current",current).put("platform","android");
+        if(path!=null)request.put("package_path",path.getAbsolutePath());
+        byte[] input=request.toString().getBytes(StandardCharsets.UTF_8);
         if(input.length>32768)throw new IllegalArgumentException("Manifest too large");
         byte[] result=updateNative(input);
         if(result==null)throw new IllegalArgumentException("Invalid manifest");

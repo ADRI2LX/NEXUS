@@ -116,11 +116,7 @@ fn main()->io::Result<()>{
             json(&nexus::knowledge::update::check(&release_manifest(file)?,pin,current,platform).ok_or_else(||err("invalid or untrusted update manifest"))?)?;
         },
         [_,cmd,file,pin,current,platform,artifact] if cmd=="verify-update-package"=>{
-            let mut check=nexus::knowledge::update::check(&release_manifest(file)?,pin,current,platform).ok_or_else(||err("invalid or untrusted update manifest"))?;
-            if check.status!="update_available"{return Err(err("not a newer update"));}
-            let path=Path::new(artifact);let (bytes,hash)=release_digest(path)?;
-            if path.file_name().and_then(|s|s.to_str())!=Some(check.artifact.as_str())||bytes!=check.bytes||hash!=check.blake3{return Err(err("update package mismatch"));}
-            check.package_verified=true;json(&check)?;
+            json(&nexus::knowledge::update::verify_file(&release_manifest(file)?,pin,current,platform,Path::new(artifact)).ok_or_else(||err("invalid or mismatched update package"))?)?;
         },
         [_,cmd,root,id,out] if cmd=="export-signed-text"=>{
             use std::io::Write;

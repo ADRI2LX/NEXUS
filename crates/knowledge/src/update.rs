@@ -37,6 +37,19 @@ pub fn check(input:&[u8],expected:&str,current:&str,platform:&str)->Option<Check
     let status=match version(&r.version)?.cmp(&version(current)?){std::cmp::Ordering::Greater=>"update_available",std::cmp::Ordering::Equal=>"current",std::cmp::Ordering::Less=>"older_version_rejected"};
     Some(Check{version:r.version,platform:r.platform,artifact:r.artifact,bytes:r.bytes,blake3:r.blake3,signer,status,package_verified:false})
 }
+/// Verify a newer signed package using bounded streaming, without installing it.
+pub fn verify_file(input:&[u8],expected:&str,current:&str,platform:&str,path:&std::path::Path)->Option<Check>{
+    use std::io::Read;
+    let mut c=check(input,expected,current,platform)?;
+    if c.status!="update_available"||path.file_name()?.to_str()?!=c.artifact{return None;}
+    let metadata=std::fs::symlink_metadata(path).ok()?;
+    if !metadata.is_file()||metadata.len()!=c.bytes{return None;}
+    let mut file=std::fs::File::open(path).ok()?;
+    let mut hasher=blake3::Hasher::new();let mut total=0u64;let mut buf=[0;65536];
+    loop{let n=file.read(&mut buf).ok()?;if n==0{break;}total+=n as u64;if total>c.bytes{return None;}hasher.update(&buf[..n]);}
+    if total!=c.bytes||hasher.finalize().to_hex().as_str()!=c.blake3{return None;}
+    c.package_verified=true;Some(c)
+}
 #[cfg(test)]
 mod tests{
     use super::*;
@@ -50,6 +63,11 @@ mod tests{
         assert_eq!(check(&data,&pin,"0.78.0","android").unwrap().status,"older_version_rejected");
         assert!(check(&data,&pin,"0.76.0","ios").is_none());
         assert!(check(&data,&"a".repeat(64),"0.76.0","android").is_none());
+        let t=tempfile::tempdir().unwrap();let file=t.path().join("nexus.apk");
+        std::fs::write(&file,b"apk").unwrap();
+        assert!(verify_file(&data,&pin,"0.76.0","android",&file).unwrap().package_verified);
+        std::fs::write(&file,b"bad").unwrap();assert!(verify_file(&data,&pin,"0.76.0","android",&file).is_none());
+        assert!(verify_file(&data,&pin,"0.77.0","android",&file).is_none());
         m.release.bytes+=1;assert!(check(&serde_json::to_vec(&m).unwrap(),&pin,"0.76.0","android").is_none());
     }
 }

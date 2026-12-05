@@ -79,7 +79,11 @@ pub unsafe extern "C" fn nexus_signed_library(input:*const u8,len:usize,output:*
 fn update_json(input:&[u8])->Option<Vec<u8>>{
     if input.len()>32768{return None;}
     let r:serde_json::Value=serde_json::from_slice(input).ok()?;
-    let result=nexus_knowledge::update::check(r["manifest"].as_str()?.as_bytes(),r["signer"].as_str()?,r["current"].as_str()?,r["platform"].as_str()?)?;
+    let manifest=r["manifest"].as_str()?.as_bytes();let pin=r["signer"].as_str()?;let current=r["current"].as_str()?;let platform=r["platform"].as_str()?;
+    let result=match r.get("package_path"){
+        Some(path)=>{let path=std::path::Path::new(path.as_str()?);if !path.is_absolute(){return None;}nexus_knowledge::update::verify_file(manifest,pin,current,platform,path)?},
+        None=>nexus_knowledge::update::check(manifest,pin,current,platform)?
+    };
     serde_json::to_vec(&result).ok()
 }
 /// # Safety

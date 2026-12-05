@@ -31,7 +31,8 @@ public final class OfflineActivity extends Activity {
     private LinearLayout root,results;
     private EditText query;
     private String pendingExport;
-    private static final int EXPORT=41, IMPORT=42, BACKUP=43, RESTORE=44, CAPSULE=45, BUNDLE_IMPORT=46, BUNDLE_EXPORT=47, TRANSFER_PROFILE=48, SENDER_PROFILE=49, ENCRYPTED_RESTORE=50;
+    private static final int EXPORT=41, IMPORT=42, BACKUP=43, RESTORE=44, CAPSULE=45, BUNDLE_IMPORT=46, BUNDLE_EXPORT=47, TRANSFER_PROFILE=48, SENDER_PROFILE=49, ENCRYPTED_RESTORE=50, UPDATE_PACKAGE=51;
+    private String pendingUpdateManifest,pendingUpdateSigner,pendingUpdateVersion;
     private String selectedForSend;
     private byte[] pendingSignedBundle;
     private int pad;
@@ -326,7 +327,7 @@ public final class OfflineActivity extends Activity {
     private void updateDialog(){
         LinearLayout panel=column();
         String version;
-        try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){version="0.89.0";}
+        try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){version="0.91.0";}
         final String current=version;
         label(panel,tr("Installed version: ","Version installée : ")+current,16,INK,true);
         label(panel,tr("Verify a signed release manifest with a fingerprint obtained independently. This does not verify or install the APK.","Vérifiez un manifeste signé avec une empreinte obtenue indépendamment. Cela ne vérifie ni n’installe l’APK."),14,MUTED,false);
@@ -339,6 +340,15 @@ public final class OfflineActivity extends Activity {
                 String status=checked.getString("status");
                 result.setText((status.equals("update_available")?tr("New signed metadata","Nouvelle version signée"):status.equals("current")?tr("Current version","Version actuelle"):tr("Older version rejected","Ancienne version refusée"))+"\n"+checked.getString("version")+" · "+checked.getString("artifact")+"\nBLAKE3: "+checked.getString("blake3")+"\n"+tr("Package not verified; manual installation only.","Fichier non vérifié ; installation manuelle uniquement."));
             }catch(Exception e){result.setText(tr("Invalid or untrusted manifest","Manifeste invalide ou non approuvé"));}
+        });
+        button(panel,tr("Verify downloaded APK","Vérifier l’APK téléchargé"),()->{
+            try{
+                String m=manifest.getText().toString(),p=signer.getText().toString().trim();
+                org.json.JSONObject checked=NativeCompute.checkUpdate(m,p,current);
+                if(!"update_available".equals(checked.getString("status"))||!checked.getString("artifact").endsWith(".apk"))throw new IllegalArgumentException("Not a newer APK");
+                pendingUpdateManifest=m;pendingUpdateSigner=p;pendingUpdateVersion=current;
+                startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/vnd.android.package-archive").addCategory(Intent.CATEGORY_OPENABLE),UPDATE_PACKAGE);
+            }catch(Exception e){result.setText(tr("A valid newer signed APK manifest is required","Un manifeste valide d’un APK plus récent est nécessaire"));}
         });
         button(panel,tr("Official releases (Internet)","Versions officielles (Internet)"),()->{
             try{startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/ADRI2LX/NEXUS/releases")));}
@@ -517,6 +527,37 @@ public final class OfflineActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==UPDATE_PACKAGE){
+            String m=pendingUpdateManifest,p=pendingUpdateSigner,current=pendingUpdateVersion;
+            pendingUpdateManifest=null;pendingUpdateSigner=null;pendingUpdateVersion=null;
+            if(result==RESULT_OK&&data!=null&&data.getData()!=null&&m!=null&&p!=null&&current!=null){
+                android.net.Uri uri=data.getData();
+                new Thread(()->{
+                    java.nio.file.Path temp=null;
+                    String report;
+                    try{
+                        org.json.JSONObject checked=NativeCompute.checkUpdate(m,p,current);
+                        String name=checked.getString("artifact");long size=checked.getLong("bytes");
+                        if(!name.matches("[A-Za-z0-9_.-]{1,120}")||!name.endsWith(".apk")||size<=0||size>2147483648L||!"update_available".equals(checked.getString("status")))throw new java.io.IOException("Invalid package");
+                        try(android.database.Cursor c=getContentResolver().query(uri,new String[]{android.provider.OpenableColumns.DISPLAY_NAME},null,null,null)){
+                            if(c==null||!c.moveToFirst()||!name.equals(c.getString(0)))throw new java.io.IOException("Filename mismatch");
+                        }
+                        temp=java.nio.file.Files.createTempDirectory(getCacheDir().toPath(),"nexus-update-");
+                        java.io.File f=temp.resolve(name).toFile();
+                        try(java.io.InputStream in=getContentResolver().openInputStream(uri);java.io.FileOutputStream out=new java.io.FileOutputStream(f)){
+                            if(in==null)throw new java.io.IOException("No input");
+                            byte[] buf=new byte[65536];long total=0;int n;
+                            while((n=in.read(buf))!=-1){total+=n;if(total>size)throw new java.io.IOException("Oversized");out.write(buf,0,n);}
+                            if(total!=size)throw new java.io.IOException("Incomplete");
+                        }
+                        if(!NativeCompute.checkUpdate(m,p,current,f).getBoolean("package_verified"))throw new java.io.IOException("Mismatch");
+                        report=tr("APK bytes match the signed manifest. Android must still verify the app signing certificate during manual installation. No installation performed.","Les octets de l’APK correspondent au manifeste signé. Android doit encore contrôler le certificat de signature de l’application lors de l’installation manuelle. Aucune installation effectuée.");
+                    }catch(Exception e){report=tr("APK verification failed","Vérification de l’APK échouée");}
+                    finally{if(temp!=null){try(java.nio.file.DirectoryStream<java.nio.file.Path> entries=java.nio.file.Files.newDirectoryStream(temp)){for(java.nio.file.Path f:entries)java.nio.file.Files.deleteIfExists(f);}catch(Exception ignored){}try{java.nio.file.Files.deleteIfExists(temp);}catch(Exception ignored){}}}
+                    final String display=report;runOnUiThread(()->{if(!isDestroyed())new AlertDialog.Builder(this).setMessage(display).setPositiveButton("OK",null).show();});
+                },"nexus-update-package").start();
+            }return;
+        }
         if(request==ENCRYPTED_RESTORE){
             if(result==RESULT_OK&&data!=null&&data.getData()!=null){
                 try(java.io.InputStream in=getContentResolver().openInputStream(data.getData())){

@@ -12,3 +12,6 @@ The manifest binds version, platform, exact artifact basename, length and BLAKE3
 python tools/download_update.py --binary target/release/nexus --manifest manifest.json --signer APPROVED_SIGNER --platform windows --output downloads
 ```
 The tool uses the signed version and filename to construct a GitHub Releases URL with tag vVERSION; redirects are limited to HTTPS GitHub release asset hosts. It checks metadata first, streams no more than signed bytes, invokes the real package verifier and publishes the file without replacement. The output directory must exist and support hard links. No installation, privilege escalation, automatic restart or rollback. The regression test uses a fake network response and real signed package validation, not a live release download. Production signing keys and real release assets still need provisioning.
+
+## Native file verification (0.91)
+Choose a signed newer manifest and independently approved signer fingerprint, then select the downloaded package in the mobile update screen. Android verifies a bounded private copy, then deletes it. iOS reads a user-selected file. No OS signature checking or installation is performed by NEXUS. Do not install untrusted or subsequently modified files.
