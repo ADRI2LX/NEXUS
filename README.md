@@ -337,3 +337,5 @@ Export selected ordinary signed texts plus all ancestors with `export-text-bundl
 
 ## v0.82: mobile signed batch exchange
 Android SAF and iOS Files import a portable signed text batch with confirmation, and export the entire signed capsule collection when it fits 1 MiB or export one selected document as a batch. Existing documents remain unchanged; no silent overwrite. Mobile batch import reports missing parents within the batch. Android/iOS versions 0.82.0. Exported batches are plaintext, not encrypted backups. This is file-based exchange via OS tools, not a live peer transfer. No automatic update installation.
+
+Batch regression tests use real signed parent/child history, exclude an unrelated private revision, check idempotent desktop roundtrip, reject missing ancestors for desktop import and detect tampering. The mobile ABI regression additionally roundtrips a batch into an independent local store.

@@ -181,6 +181,15 @@ mod tests{
         assert_eq!(call("import","",&capsule).unwrap()["id"],second.as_str());
         assert_eq!(call("import","",&capsule).unwrap()["id"],second.as_str());
         assert_eq!(call("list","","").unwrap().as_array().unwrap().len(),2);
+        let batch=call("export-bundle","","").unwrap();
+        assert_eq!(batch["capsules"].as_array().unwrap().len(),2);
+        let batch=serde_json::to_string(&batch).unwrap();
+        assert_eq!(call("import-bundle","",&batch).unwrap()["documents"],2);
+        let other=tempfile::tempdir().unwrap();
+        let req=serde_json::to_vec(&serde_json::json!({"root":other.path().to_str().unwrap(),"action":"import-bundle","capsule":batch})).unwrap();
+        let mut out=vec![0;LIBRARY_IO];
+        assert!(unsafe{nexus_signed_library(req.as_ptr(),req.len(),out.as_mut_ptr(),out.len())}>0);
+        assert_eq!(nexus_knowledge::store::Store::open(&other.path().join("signed-library")).unwrap().list().unwrap().len(),2);
         assert!(call("import","","invalid").is_none());
         assert!(call("read","../secret","").is_none());
         std::fs::write(dir.path().join("signed-library").join(format!("{second}.json")),b"tampered").unwrap();

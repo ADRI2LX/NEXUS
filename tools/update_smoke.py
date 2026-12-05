@@ -30,6 +30,31 @@ def main(binary):
         assert run("export-signed-text",lib,rid,capsule,check=False).returncode!=0
         row=json.loads(capsule.read_text(encoding="utf-8"));row["text"]="Tampered";capsule.write_text(json.dumps(row),encoding="utf-8")
         assert run("inspect-signed-text",capsule,check=False).returncode!=0
+        # Actual desktop -> mobile-compatible batch -> independent desktop history.
+        child=root/"child.txt";child.write_bytes(b"Follow-up knowledge")
+        child_id=run("publish",lib,key,"Child",child,"--parent",rid).stdout.strip()
+        private=root/"private.txt";private.write_bytes(b"Private unrelated knowledge")
+        private_id=run("publish",lib,key,"Private",private).stdout.strip()
+        batch=root/"batch.json";run("export-text-bundle",lib,batch,child_id)
+        report=json.loads(run("inspect-text-bundle",batch).stdout)
+        assert report["documents"]==2 and report["ancestry_complete"]
+        rows=json.loads(batch.read_text(encoding="utf-8"))
+        assert {c["id"] for c in rows["capsules"]}=={rid,child_id}
+        other=root/"other"
+        assert "Imported 2 revisions" in run("import-text-bundle",other,batch).stdout
+        assert "Imported 0 revisions" in run("import-text-bundle",other,batch).stdout
+        assert run("read-document",other,private_id,check=False).returncode!=0
+        assert json.loads(run("read-document",other,child_id).stdout)["parents"]==[rid]
+        partial=root/"partial.json"
+        rows["capsules"]=[c for c in rows["capsules"] if c["id"]==child_id]
+        partial.write_text(json.dumps(rows),encoding="utf-8")
+        report=json.loads(run("inspect-text-bundle",partial).stdout)
+        assert not report["ancestry_complete"] and report["missing_parents"]==[rid]
+        assert run("import-text-bundle",root/"rejected",partial,check=False).returncode!=0
+        rows["capsules"][0]["text"]="Tampered"
+        partial.write_text(json.dumps(rows),encoding="utf-8")
+        assert run("inspect-text-bundle",partial,check=False).returncode!=0
+        assert not (root/"rejected").exists()
         with HTTPServer(("127.0.0.1",0),hub.make_handler(binary,lib)) as server:
             t=threading.Thread(target=server.serve_forever,daemon=True);t.start()
             try:
