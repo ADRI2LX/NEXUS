@@ -18,7 +18,13 @@ final class DraftStore extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE drafts(id INTEGER PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL, updated INTEGER NOT NULL)");
     }
     @Override public void onUpgrade(SQLiteDatabase db,int oldVersion,int newVersion){throw new IllegalStateException("Unsupported migration");}
-    @Override public void onConfigure(SQLiteDatabase db){db.execSQL("PRAGMA secure_delete=ON");}
+    @Override public void onConfigure(SQLiteDatabase db){
+        super.onConfigure(db);
+        // This PRAGMA returns a row, so execSQL is not appropriate.
+        try(Cursor c=db.rawQuery("PRAGMA secure_delete=ON",null)){
+            if(!c.moveToFirst()||c.getInt(0)!=1)throw new IllegalStateException("SQLite configuration failed");
+        }
+    }
     long save(long id,String title,String body){
         if(!DraftRules.valid(title,body))throw new IllegalArgumentException("Invalid draft");
         SQLiteDatabase db=getWritableDatabase();
