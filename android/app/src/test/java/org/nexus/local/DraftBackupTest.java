@@ -15,6 +15,13 @@ import static org.junit.Assert.*;
 @Config(sdk=34)
 @SQLiteMode(SQLiteMode.Mode.NATIVE)
 public class DraftBackupTest {
+    @Test public void sharedFixture()throws Exception{
+        try(java.io.InputStream in=new java.io.FileInputStream(System.getProperty("nexus.fixture"))){
+            List<DraftBackup.Entry> rows=DraftBackup.decode(in);
+            assertEquals(2,rows.size());assertEquals("Éducation",rows.get(0).title);
+            assertTrue(rows.get(0).body.contains("水"));
+        }
+    }
     @Test public void roundTripAndMerge()throws Exception{
         Context context=RuntimeEnvironment.getApplication();
         context.deleteDatabase("drafts.db");

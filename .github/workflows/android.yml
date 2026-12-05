@@ -3,10 +3,12 @@ on:
   push:
     paths:
       - 'android/**'
+      - 'examples/mobile-drafts.json'
       - '.github/workflows/android.yml'
   pull_request:
     paths:
       - 'android/**'
+      - 'examples/mobile-drafts.json'
       - '.github/workflows/android.yml'
   workflow_dispatch:
 permissions:

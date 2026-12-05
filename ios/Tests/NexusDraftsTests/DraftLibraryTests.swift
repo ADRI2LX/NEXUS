@@ -2,6 +2,13 @@ import XCTest
 @testable import NexusDrafts
 
 final class DraftLibraryTests: XCTestCase {
+    func testSharedFixture() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let rows = try DraftLibrary.decodeBackup(DraftLibrary.read(root.appendingPathComponent("examples/mobile-drafts.json"), limit: DraftLibrary.maxBytes))
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertEqual(rows.first?.title, "Éducation")
+        XCTAssertTrue(rows.first?.body.contains("水") == true)
+    }
     func testPersistenceAndBackupMerge() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

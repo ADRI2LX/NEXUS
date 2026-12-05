@@ -74,6 +74,16 @@ pub fn export(h:&History,ids:&[String],target:&Path)->io::Result<usize>{
 mod tests{
     use super::*;
     #[test]
+    fn shared_fixture(){
+        let t=tempfile::tempdir().unwrap();
+        let path=t.path().join("mobile.json");
+        fs::write(&path,include_str!("../examples/mobile-drafts.json")).unwrap();
+        let rows=load(&path).unwrap();
+        assert_eq!(rows.len(),2);
+        assert_eq!(rows[0].title,"Éducation");
+        assert!(rows[0].body.contains("水"));
+    }
+    #[test]
     fn mobile_roundtrip_and_validation(){
         let temp=tempfile::tempdir().unwrap();let root=temp.path();
         let h=History{objects:root.join("o"),revisions:root.join("r")};

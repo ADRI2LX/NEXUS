@@ -3,6 +3,7 @@ on:
   push:
     paths:
       - 'ios/**'
+      - 'examples/mobile-drafts.json'
       - '.github/workflows/ios.yml'
   workflow_dispatch:
 permissions:
