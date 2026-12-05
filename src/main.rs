@@ -48,6 +48,11 @@ fn release_manifest(path:&str)->io::Result<Vec<u8>>{
 fn main()->io::Result<()>{
     let args:Vec<String>=env::args().collect();
     match args.as_slice(){
+        [_,cmd,file,profile,pin] if cmd=="serve-profile-bundle"=>{
+            let mut data=Vec::new();fs::File::open(file)?.take(nexus::knowledge::bundle::MAX_BUNDLE as u64+1).read_to_end(&mut data)?;
+            let mut p=Vec::new();fs::File::open(profile)?.take(nexus::knowledge::transfer::MAX_PROFILE as u64+1).read_to_end(&mut p)?;
+            nexus::knowledge::transfer::serve_profile(&nexus::knowledge::transfer::SenderProfile::parse(&p)?,&data,pin)?;
+        },
         [_,cmd,file,bind,ca,cert,key,pin] if cmd=="serve-text-bundle"=>{
             let mut data=Vec::new();fs::File::open(file)?.take(nexus::knowledge::bundle::MAX_BUNDLE as u64+1).read_to_end(&mut data)?;
             nexus::knowledge::transfer::serve_one(TcpListener::bind(addr(bind)?)?,&data,&fs::read_to_string(ca)?,&fs::read_to_string(cert)?,&fs::read_to_string(key)?,pin)?;

@@ -56,6 +56,26 @@ impl Profile{
         Ok(addr.into())
     }
 }
+/// Private server configuration; approval of the receiver is supplied separately.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SenderProfile{pub bind:String,pub ca_pem:String,pub server_cert_pem:String,pub server_key_pem:String}
+impl SenderProfile{
+    pub fn parse(data:&[u8])->io::Result<Self>{
+        if data.len()>MAX_PROFILE{return Err(invalid("profile too large"));}
+        let p:Self=serde_json::from_slice(data).map_err(io::Error::other)?;
+        p.endpoint()?;Ok(p)
+    }
+    fn endpoint(&self)->io::Result<SocketAddr>{
+        let addr:SocketAddrV4=self.bind.parse().map_err(|_|invalid("expected explicit private IPv4 bind"))?;
+        if !local(addr.into()){return Err(invalid("private IPv4 bind only"));}
+        Ok(addr.into())
+    }
+}
+pub fn serve_profile(profile:&SenderProfile,data:&[u8],client_pin:&str)->io::Result<()>{
+    if !valid_id(client_pin){return Err(invalid("invalid approved client pin"));}
+    serve_one(TcpListener::bind(profile.endpoint()?)?,data,&profile.ca_pem,&profile.server_cert_pem,&profile.server_key_pem,client_pin)
+}
 pub fn receive(profile:&Profile,server_pin:&str)->io::Result<Vec<u8>>{
     if !valid_id(server_pin){return Err(invalid("invalid independently approved server pin"));}
     let addr=profile.endpoint()?;
@@ -112,6 +132,7 @@ mod tests{
         for endpoint in ["8.8.8.8:443","0.0.0.0:7878","127.0.0.1:0","::1","localhost:7878"]{
             let p=Profile{endpoint:endpoint.into(),hostname:"localhost".into(),ca_pem:String::new(),client_cert_pem:String::new(),client_key_pem:String::new()};
             assert!(p.endpoint().is_err());
+            let p=SenderProfile{bind:endpoint.into(),ca_pem:String::new(),server_cert_pem:String::new(),server_key_pem:String::new()};assert!(p.endpoint().is_err());
         }
     }
 }

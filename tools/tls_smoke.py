@@ -285,6 +285,22 @@ def main(binary):
                 finally:
                     if server.poll() is None:server.kill();server.wait()
         transfer("direct-ok",pin,client_pin)
+        # Same profile-backed sender used by the native bridge.
+        address=fresh_address();write_profile(address)
+        (root/"sender-profile.json").write_text(json.dumps({
+            "bind":address,"ca_pem":(root/"ca.pem").read_text(),
+            "server_cert_pem":(root/"server.pem").read_text(),
+            "server_key_pem":(root/"server.key").read_text()
+        }),encoding="utf-8")
+        with subprocess.Popen([binary,"serve-profile-bundle","selected-batch.json","sender-profile.json",client_pin],cwd=root,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True) as server:
+            try:
+                assert server.stderr.readline().strip()=="Ready for one approved connection"
+                run("receive-text-bundle","transfer-profile.json",pin,"profile-received.json")
+                assert server.wait(timeout=15)==0
+                assert (root/"profile-received.json").read_bytes()==(root/"selected-batch.json").read_bytes()
+            finally:
+                if server.poll() is None:server.kill();server.wait()
+        assert run("serve-profile-bundle","selected-batch.json","sender-profile.json","invalid",check=False).returncode!=0
         transfer("direct-wrong-server","0"*64,client_pin,expected=False)
         transfer("direct-wrong-client",pin,"0"*64,expected=False)
         transfer("direct-wrong-name",pin,client_pin,"wrong.invalid",False)
