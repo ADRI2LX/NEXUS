@@ -25,7 +25,7 @@ def load(path):
         keys.add(key)
     return rows,keys,hashlib.sha256(data).hexdigest()
 
-def run(data,out,epochs,device,resume=None,phase2=False,phase3=False,phase4=False):
+def run(data,out,epochs,device,resume=None,phase2=False,phase3=False,phase4=False,phase5=False,reference_only=False):
     import torch
     import transformers
     import peft
@@ -35,10 +35,16 @@ def run(data,out,epochs,device,resume=None,phase2=False,phase3=False,phase4=Fals
     if device=="cuda" and not torch.cuda.is_available():raise RuntimeError("CUDA unavailable")
     out=Path(out)
     out.mkdir(parents=True,exist_ok=False)
-    if sum((phase2,phase3,phase4))>1:raise ValueError("choose one phase")
-    phase=4 if phase4 else 3 if phase3 else 2 if phase2 else 1
-    if phase>1 and resume is None:raise ValueError("verified predecessor adapter required")
-    split=(f"phase{phase}-train",f"phase{phase}-validation","heldout") if phase>1 else ("train","validation","heldout")
+    if sum((phase2,phase3,phase4,phase5))>1:raise ValueError("choose one phase")
+    phase=5 if phase5 else 4 if phase4 else 3 if phase3 else 2 if phase2 else 1
+    if reference_only and (not phase5 or resume is None):raise ValueError("phase5 reference requires verified phase4 adapter")
+    if 1<phase<5 and resume is None:raise ValueError("verified predecessor adapter required")
+    if phase5 and not reference_only and resume is not None:raise ValueError("adapters cannot transfer between model sizes")
+    large=phase5 and not reference_only
+    model_name="Qwen/Qwen2.5-1.5B-Instruct" if large else BASE
+    revision="989aa7980e4cf806f80c7fef2b1adb7bc71aa306" if large else REVISION
+    data_phase=min(phase,4)
+    split=(f"phase{data_phase}-train",f"phase{data_phase}-validation","heldout") if phase>1 else ("train","validation","heldout")
     loaded=[load(Path(data)/(s+".jsonl")) for s in split]
     import llm_benchmark
     bench=None;regressions={}
@@ -53,13 +59,14 @@ def run(data,out,epochs,device,resume=None,phase2=False,phase3=False,phase4=Fals
     if any(loaded[i][1]&loaded[j][1] for i,j in ((0,1),(0,2),(1,2))):raise ValueError("overlap between splits")
     random.seed(42);torch.manual_seed(42)
     torch.set_num_threads(2)
-    tok=AutoTokenizer.from_pretrained(BASE,revision=REVISION,trust_remote_code=False)
-    base=AutoModelForCausalLM.from_pretrained(BASE,revision=REVISION,trust_remote_code=False,use_safetensors=True,torch_dtype=torch.float32).to(device)
+    tok=AutoTokenizer.from_pretrained(model_name,revision=revision,trust_remote_code=False)
+    dtype=torch.bfloat16 if large else torch.float32
+    base=AutoModelForCausalLM.from_pretrained(model_name,revision=revision,trust_remote_code=False,use_safetensors=True,torch_dtype=dtype,low_cpu_mem_usage=True).to(device)
     base.config.use_cache=False
     if resume is not None:
         resume=Path(resume)
-        expected={"adapter_config.json":"5900c8c466c53d722dcec6510e6cfb988f5441e3b732ccb13846439a42daa743" if phase4 else "95e8da28e7149e15fe956f9a0a26fe6a7255522a7c9a90273af3df10c2e299fd",
-                  "adapter_model.safetensors":"6c2d2b9f429f1b56d89b07162478b7c42c5eb529518ba9c3645306449df99f90" if phase4 else "68d7cf54098f95ef67353a4bf0190167a2aba45105627317ab1dcab23888a68c" if phase3 else "5044dbe517f391ec8b508927cfdc80f1d330caa90c2b42a99aed3215cf3cac10"}
+        expected={"adapter_config.json":"5900c8c466c53d722dcec6510e6cfb988f5441e3b732ccb13846439a42daa743" if phase4 or phase5 else "95e8da28e7149e15fe956f9a0a26fe6a7255522a7c9a90273af3df10c2e299fd",
+                  "adapter_model.safetensors":"50a57bc272079b3f9e77e09ef38d61551a7236d079401b11fa72e350b724a0f6" if phase5 else "6c2d2b9f429f1b56d89b07162478b7c42c5eb529518ba9c3645306449df99f90" if phase4 else "68d7cf54098f95ef67353a4bf0190167a2aba45105627317ab1dcab23888a68c" if phase3 else "5044dbe517f391ec8b508927cfdc80f1d330caa90c2b42a99aed3215cf3cac10"}
         for name,digest in expected.items():
             path=resume/name
             if not path.is_file() or path.stat().st_size>32*1024*1024 or hashlib.sha256(path.read_bytes()).hexdigest()!=digest:raise ValueError("predecessor adapter integrity failure")
@@ -109,7 +116,7 @@ def run(data,out,epochs,device,resume=None,phase2=False,phase3=False,phase4=Fals
     learning_rate=5e-5 if phase4 else 1e-4
     optimizer=torch.optim.AdamW([p for p in model.parameters() if p.requires_grad],lr=learning_rate,weight_decay=0.01)
     trace=[];started=time.monotonic()
-    for epoch in range(epochs):
+    for epoch in range(0 if reference_only else epochs):
         model.train()
         order=list(range(len(encoded[0])));random.Random(42+epoch).shuffle(order)
         for i in order:
@@ -121,20 +128,22 @@ def run(data,out,epochs,device,resume=None,phase2=False,phase3=False,phase4=Fals
             torch.nn.utils.clip_grad_norm_([p for p in model.parameters() if p.requires_grad],1.0,error_if_nonfinite=True)
             optimizer.step()
             trace.append(float(loss.item()))
-    after={"validation":evaluate(encoded[1]),"heldout":evaluate(encoded[2])}
-    if bench:after["structured_benchmark"]=llm_benchmark.evaluate(bench[0],generate_structured)
-    for name,regression in regressions.items():after[f"{name}_regression"]=llm_benchmark.evaluate(regression[0],generate_structured)
+    if reference_only:after=before
+    else:
+        after={"validation":evaluate(encoded[1]),"heldout":evaluate(encoded[2])}
+        if bench:after["structured_benchmark"]=llm_benchmark.evaluate(bench[0],generate_structured)
+        for name,regression in regressions.items():after[f"{name}_regression"]=llm_benchmark.evaluate(regression[0],generate_structured)
     generations=generate_examples()
     model.save_pretrained(out/"adapter",safe_serialization=True)
     tok.save_pretrained(out/"tokenizer")
     hashes={str(p.relative_to(out)):hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted((out/"adapter").iterdir()) if p.is_file()}
-    report={"format":"nexus-llm-pilot-v1","base_model":BASE,"base_revision":REVISION,"device":device,
-            "trainable_parameters":trainable,"total_parameters_with_adapter":total,"epochs":epochs,"optimizer_steps":len(trace),
+    report={"format":"nexus-llm-pilot-v1","base_model":model_name,"base_revision":revision,"device":device,"base_dtype":str(dtype),"reference_only":reference_only,
+            "trainable_parameters":trainable,"total_parameters_with_adapter":total,"epochs":0 if reference_only else epochs,"optimizer_steps":len(trace),
             "training_loss":trace,"before":before,"after":after,"generation_examples":generations,
             "datasets":{name:{"samples":len(rows),"sha256":digest} for name,(rows,_,digest) in zip(("train","validation","heldout"),loaded)},
             "adapter_sha256":hashes,"torch":torch.__version__,"transformers":transformers.__version__,"peft":peft.__version__,
             "elapsed_training_and_final_evaluation_seconds":round(time.monotonic()-started,3),
-            "phase":phase,"learning_rate":learning_rate,"resumed_adapter":resume is not None,"predecessor_run":47531985109 if phase4 else 47531231437 if phase3 else 47530605835 if resume else None,"optimizer_state_resumed":False,"structured_benchmark_sha256":bench[1] if bench else None,"prior_benchmarks_sha256":{name:item[1] for name,item in regressions.items()},
+            "phase":phase,"learning_rate":learning_rate,"resumed_adapter":resume is not None,"predecessor_run":47533151590 if reference_only else 47531985109 if phase4 else 47531231437 if phase3 else 47530605835 if resume else None,"optimizer_state_resumed":False,"structured_benchmark_sha256":bench[1] if bench else None,"prior_benchmarks_sha256":{name:item[1] for name,item in regressions.items()},
             "production_eligible":False,"activated":False,"limitations":"Small authored synthetic corpus; token loss is not factual accuracy. No independently validated safety, real-world grounding or generalization."}
     (out/"report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2,allow_nan=False),encoding="utf-8")
     print(json.dumps(report,ensure_ascii=False,indent=2,allow_nan=False),flush=True)
@@ -149,4 +158,6 @@ if __name__=="__main__":
     p.add_argument("--phase2",action="store_true")
     p.add_argument("--phase3",action="store_true")
     p.add_argument("--phase4",action="store_true")
-    a=p.parse_args();run(a.data,a.output,a.epochs,a.device,a.resume_adapter,a.phase2,a.phase3,a.phase4)
+    p.add_argument("--phase5",action="store_true")
+    p.add_argument("--reference-only",action="store_true")
+    a=p.parse_args();run(a.data,a.output,a.epochs,a.device,a.resume_adapter,a.phase2,a.phase3,a.phase4,a.phase5,a.reference_only)
