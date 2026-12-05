@@ -55,6 +55,12 @@ def main(binary):
                 assert "Éducation" not in request("/ide?project="+project)[1]
                 assert "Éducation" in request("/ide?project="+project+"&archived=1")[1]
                 assert request("/ide",{"csrf":token,"action":"restore","id":ident,"version":"3"})[0]==303
+                status,body,_=request("/ide/history?id="+ident+"&previous=1")
+                assert status==200 and "Restore this version" in body and "&lt;script&gt;" in body
+                assert request("/ide",{"csrf":token,"action":"restore-version","id":ident,"version":"3","previous":"1"})[0]==409
+                assert request("/ide",{"csrf":token,"action":"restore-version","id":ident,"version":"4","previous":"1"})[0]==303
+                assert "<h2>Science</h2>" in request(location)[1]
+                assert request("/ide",{"csrf":token,"action":"restore-version","id":ident,"version":"5","previous":"2"})[0]==303
                 assert sdk.Client(server.server_port).browse()["total"]==0
                 status,body,_=request("/compose?draft="+ident)
                 assert status==200 and "Updated knowledge" in body

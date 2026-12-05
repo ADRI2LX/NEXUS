@@ -82,7 +82,7 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
             self.send_header("Content-Type","text/html; charset=utf-8")
             self.send_header("Content-Length",str(len(data)))
             self.send_header("Cache-Control","no-store")
-            self.send_header("Referrer-Policy","same-origin" if route in ("/compose","/ide","/ide/edit") else "no-referrer")
+            self.send_header("Referrer-Policy","same-origin" if route in ("/compose","/ide","/ide/edit","/ide/history") else "no-referrer")
             self.send_header("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
             self.send_header("X-Content-Type-Options","nosniff")
             self.end_headers()
@@ -109,6 +109,8 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
                 elif action=="save":
                     key=ide.save(fields["project"],fields["title"],fields["body"],fields.get("id") or None,int(fields["version"]))
                     location="/ide/edit?id="+key
+                elif action=="restore-version":
+                    key=fields["id"];ide.restore_revision(key,int(fields["version"]),int(fields["previous"]));location="/ide/edit?id="+key
                 elif action in ("archive","restore"):
                     key=fields["id"];ide.archive(key,int(fields["version"]),action=="archive")
                     location="/ide/edit?id="+key
@@ -224,6 +226,10 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
                 elif route=="/ide" and ide is not None:
                     content=ide_view.explorer(ide,csrf,api.one(params,"project",""),q,api.one(params,"archived","0")=="1")
                     title="Projects"
+                elif route=="/ide/history" and ide is not None:
+                    selected=api.one(params,"previous","")
+                    content=ide_view.history_view(ide,csrf,api.one(params,"id",""),int(selected) if selected else None)
+                    title="Version history"
                 elif route=="/ide/edit" and ide is not None:
                     content=ide_view.editor(ide,csrf,api.one(params,"project",""),api.one(params,"id",""),publishing_enabled=signing_key is not None)
                     title="Editor"

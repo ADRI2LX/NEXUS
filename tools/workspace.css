@@ -9,3 +9,5 @@ main{width:100%;max-width:1280px;margin:0 auto;padding:32px clamp(20px,4vw,54px)
 @media(max-width:350px){.grid{grid-template-columns:1fr}.search button{width:100%}.cards article{display:block}.cards article .docicon{margin-bottom:9px}}
 
 .ide-layout{display:grid;grid-template-columns:minmax(180px,1fr) minmax(0,3fr);gap:14px;align-items:start}.editor-layout{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.ide-file{display:grid;gap:3px;padding:11px 0;border-bottom:1px solid var(--line)}.ide-editor{width:100%;min-height:24em;font:14px/1.6 ui-monospace,monospace;resize:vertical}.ide-preview{overflow-wrap:anywhere}.ide-preview pre{font:13px/1.6 ui-monospace,monospace;background:var(--rail);padding:12px}.preview-bullet{padding-left:10px}@media(max-width:900px){.ide-layout{grid-template-columns:1fr}}
+
+.ide-diff{font:13px/1.6 ui-monospace,monospace;padding:12px;background:var(--rail);border-radius:7px}.diff-add{color:var(--accent);background:var(--soft)}.diff-remove{color:var(--warnink);background:var(--warning)}

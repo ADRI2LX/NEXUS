@@ -15,7 +15,7 @@ STYLE=resource('tools/workspace.css').read_text(encoding='utf-8')
 NAV=[("/","Overview"),("/library","Library"),("/assistant","Assistant"),("/verification","Verification"),("/integrity","Integrity"),("/network","Network"),("/translate","Translate"),("/models","AI models")]
 ICONS={"/":"⌂","/library":"▤","/assistant":"✧","/verification":"∑","/integrity":"✓","/network":"◎","/translate":"文","/models":"◈","/compose":"＋","/ide":"▱"}
 def page(title,route,content,version,publishing_enabled=False,ide_enabled=False):
-    nav="".join('<a href="'+p+'"'+(' class="active" aria-current="page"' if p==route or (p=='/ide' and route=='/ide/edit') or (p=='/library' and route in ('/document','/revision','/provenance')) else '')+'><span class="navicon" aria-hidden="true">'+ICONS[p]+'</span>'+n+'</a>' for p,n in NAV+([('/ide','Projects')] if ide_enabled else [])+([('/compose','Publish')] if publishing_enabled else []))
+    nav="".join('<a href="'+p+'"'+(' class="active" aria-current="page"' if p==route or (p=='/ide' and route in ('/ide/edit','/ide/history')) or (p=='/library' and route in ('/document','/revision','/provenance')) else '')+'><span class="navicon" aria-hidden="true">'+ICONS[p]+'</span>'+n+'</a>' for p,n in NAV+([('/ide','Projects')] if ide_enabled else [])+([('/compose','Publish')] if publishing_enabled else []))
     return SHELL.substitute(title=esc(title),nav=nav,content=content,version=esc(version),css=STYLE)
 def form(q="",action="/library"):
     return '<form class="search" action="'+esc(action)+'"><label class="sr" for="q">Search local knowledge</label><input id="q" name="q" maxlength="200" placeholder="Search local knowledge…" value="'+esc(q)+'"><button>Search</button></form>'

@@ -264,3 +264,6 @@ The IDE preview is documented in [docs/ide.md](docs/ide.md). End-to-end HTTP tes
 
 ## v0.61: transactional IDE history
 Editable documents retain up to 50 saved states, including archive changes. Existing databases migrate by recording their current state. Restoration creates a new version and checks for concurrent changes. Older states are pruned. Local history is unsigned and unencrypted. It does not reconstruct changes made before this upgrade.
+
+## v0.62: visual IDE version history
+Browse saved states, review bounded line diffs and restore a version through the local web/desktop editor. End-to-end tests cover escaped diffs, rejected stale restores and successful restoration. No automatic recovery of unsaved edits yet.
