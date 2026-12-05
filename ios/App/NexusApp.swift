@@ -32,6 +32,8 @@ struct LibraryScreen: View {
     @State private var confirmRestore = false
     @State private var confirmDeviceSave = false
     @State private var deviceBusy = false
+    @State private var confirmEncryption = false
+    @AppStorage("nexus.active-drafts.encrypted.v1") private var encryptedPreferred = false
     private let accent = Color(red: 0.19, green: 0.36, blue: 0.29)
 
     var body: some View {
@@ -65,12 +67,18 @@ struct LibraryScreen: View {
                 Section("Outils hors ligne") { NavigationLink("Laboratoire arithmétique") { ComputeView() }; NavigationLink("Appareils NEXUS") { PeerView() }; NavigationLink("Connaissance signée") { SignedTextView() }; NavigationLink("Mises à jour") { UpdateView() } }
                 Section("Bibliothèque") {
                     Toggle("Tri alphabétique", isOn: $alphabetical)
+                    if let library {
+                        Label(library.isEncrypted ? "Brouillons actifs chiffrés" : "Stockage standard", systemImage: library.isEncrypted ? "lock.shield" : "externaldrive")
+                        if !library.isEncrypted {
+                            Button("Chiffrer les brouillons actifs") { confirmEncryption = true }.disabled(deviceBusy)
+                        }
+                    }
                     Button("Sauvegarder en JSON") { exportWarning = true }.disabled(library == nil)
                     Button("Restaurer une sauvegarde") { importing = true }.disabled(library == nil)
                     Button("Copie locale chiffrée") { confirmDeviceSave = true }.disabled(library == nil || deviceBusy)
                     Button("Restaurer la copie locale") { deviceRecovery(restore: true) }.disabled(library == nil || deviceBusy)
                     if deviceBusy { ProgressView("Protection locale en cours…") }
-                    Text("La copie locale utilise une clé Keychain liée à cet appareil. Elle ne chiffre pas les brouillons actifs et ne remplace pas une sauvegarde portable.").font(.footnote).foregroundStyle(.secondary)
+                    Text("La copie locale utilise une clé Keychain distincte. Elle ne remplace pas une sauvegarde portable.").font(.footnote).foregroundStyle(.secondary)
                     Text("Format de brouillons compatible avec NEXUS Android. La bibliothèque signée est disponible séparément ; la synchronisation complète et l’IA restent à intégrer.").font(.footnote).foregroundStyle(.secondary)
                 }
             }
@@ -91,6 +99,10 @@ struct LibraryScreen: View {
             .alert("NEXUS", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
                 Button("OK") { error = nil }
             } message: { Text(error ?? "") }
+            .confirmationDialog("Activer le stockage chiffré ?", isPresented: $confirmEncryption) {
+                Button("Migrer les documents") { migrateActive() }
+                Button("Annuler", role: .cancel) {}
+            } message: { Text("La migration conserve les identifiants et dates. L’ancienne copie reste sur cet appareil et n’est pas chiffrée par ce mode. Gardez une sauvegarde indépendante. La clé de la nouvelle bibliothèque est liée à cet appareil.") }
             .confirmationDialog("Remplacer la copie locale chiffrée ?", isPresented: $confirmDeviceSave) {
                 Button("Créer la copie") { deviceRecovery(restore: false) }
                 Button("Annuler", role: .cancel) {}
@@ -143,11 +155,37 @@ struct LibraryScreen: View {
             }
         } catch { self.error = error.localizedDescription }
     }
+    private func legacyPath() throws -> URL {
+        let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        return root.appendingPathComponent("Nexus/drafts.json")
+    }
+    private func migrateActive() {
+        guard let library, !library.isEncrypted else { return }
+        do {
+            let target = ActiveDraftVault.onDevice(legacy: try legacyPath())
+            self.library = try library.migrate(to: target)
+            encryptedPreferred = true
+            error = "Stockage chiffré activé. La copie d’origine a été conservée."
+        } catch {
+            // If publication succeeded but reopening failed, never continue in
+            // the old plaintext mode.
+            load()
+            self.error = "Migration non confirmée : \(error.localizedDescription)"
+        }
+    }
     private func load() {
         do {
-            let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-            library = try DraftLibrary(file: root.appendingPathComponent("Nexus/drafts.json"))
-        } catch { self.error = error.localizedDescription }
+            let legacy = try legacyPath()
+            if encryptedPreferred || FileManager.default.fileExists(atPath: ActiveDraftVault.fileForLegacy(legacy).path) {
+                encryptedPreferred = true
+                library = try DraftLibrary(encrypted: ActiveDraftVault.onDevice(legacy: legacy))
+            } else {
+                library = try DraftLibrary(file: legacy)
+            }
+        } catch {
+            library = nil
+            self.error = error.localizedDescription
+        }
     }
 }
 struct DraftEditor: View {

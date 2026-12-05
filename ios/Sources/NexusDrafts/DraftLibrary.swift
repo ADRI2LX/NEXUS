@@ -1,13 +1,14 @@
 import Foundation
 
 public enum DraftError: Error, LocalizedError {
-    case invalid, tooLarge, capacity, missing
+    case invalid, tooLarge, capacity, missing, conflict
     public var errorDescription: String? {
         switch self {
         case .invalid: return "Invalid draft or backup."
         case .tooLarge: return "File exceeds the 4 MiB limit."
         case .capacity: return "The library is full (1000 drafts)."
         case .missing: return "The draft no longer exists."
+        case .conflict: return "The library changed in another window. Reopen before saving."
         }
     }
 }
@@ -37,16 +38,45 @@ public struct DraftLibrary {
     public static let maxBody = 32768
     public private(set) var drafts: [Draft]
     private let file: URL
+    private let vault: ActiveDraftVault?
+    private var revision: Data?
+    public var isEncrypted: Bool { vault != nil }
 
     public init(file: URL) throws {
         self.file = file
+        self.vault = nil
         if FileManager.default.fileExists(atPath: file.path) {
             let data = try Self.read(file, limit: 40 * 1024 * 1024)
-            drafts = try JSONDecoder().decode([Draft].self, from: data)
-            guard drafts.count <= Self.capacity, Set(drafts.map(\.id)).count == drafts.count else { throw DraftError.invalid }
-            for d in drafts { _ = try Self.validated(d.title, d.body) }
+            drafts = try Self.decodeLibrary(data)
         } else { drafts = [] }
     }
+    public init(encrypted vault: ActiveDraftVault) throws {
+        self.file = vault.file
+        self.vault = vault
+        let (data, token) = try vault.read()
+        self.drafts = try Self.decodeLibrary(data)
+        self.revision = token
+    }
+
+    private static func decodeLibrary(_ data: Data) throws -> [Draft] {
+        guard data.count <= ActiveDraftVault.maxPlain else { throw DraftError.tooLarge }
+        let drafts = try JSONDecoder().decode([Draft].self, from: data)
+        guard drafts.count <= capacity, Set(drafts.map(\.id)).count == drafts.count else { throw DraftError.invalid }
+        for d in drafts { _ = try validated(d.title, d.body) }
+        return drafts
+    }
+
+    public func migrate(to target: ActiveDraftVault) throws -> DraftLibrary {
+        guard vault == nil, target.file.standardizedFileURL != file.standardizedFileURL else { throw DraftError.invalid }
+        // A stale window must not publish an out-of-date migration.
+        let current = try DraftLibrary(file: file)
+        guard current.drafts == drafts else { throw DraftError.conflict }
+        let data = try JSONEncoder().encode(drafts)
+        _ = try Self.decodeLibrary(data)
+        _ = try target.write(data, expected: nil)
+        return try DraftLibrary(encrypted: target)
+    }
+
     public static func read(_ url: URL, limit: Int) throws -> Data {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
@@ -67,7 +97,17 @@ public struct DraftLibrary {
     private mutating func commit(_ next: [Draft]) throws {
         guard next.count <= Self.capacity else { throw DraftError.capacity }
         let data = try JSONEncoder().encode(next)
-        guard data.count <= 40 * 1024 * 1024 else { throw DraftError.tooLarge }
+        guard data.count <= ActiveDraftVault.maxPlain else { throw DraftError.tooLarge }
+        if let vault {
+            guard let revision else { throw DraftError.invalid }
+            self.revision = try vault.write(data, expected: revision)
+            drafts = next
+            return
+        }
+        // Prevent older windows from continuing to write plaintext after migration.
+        if FileManager.default.fileExists(atPath: ActiveDraftVault.fileForLegacy(file).path) {
+            throw DraftError.conflict
+        }
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         #if os(iOS)
         try data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
