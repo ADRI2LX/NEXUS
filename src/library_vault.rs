@@ -277,9 +277,31 @@ pub struct FieldComparison{
     pub field:String,
     pub before:FieldEvidence,
     pub after:FieldEvidence,
+    pub context:Option<ContextEvidence>,
     pub verdict:&'static str,
     pub factual_truth_verified:bool,
     pub semantic_contradiction_assessed:bool,
+}
+#[derive(Serialize)]
+pub struct ContextEvidence{
+    pub label:String,
+    pub before:FieldEvidence,
+    pub after:FieldEvidence,
+    pub status:&'static str,
+}
+fn field_label_valid(label:&str)->bool{
+    !label.is_empty()&&label.len()<=256&&label.trim()==label&&!label.contains(':')&&!label.chars().any(char::is_control)
+}
+fn field_verdict(before:&FieldEvidence,after:&FieldEvidence,context:Option<&ContextEvidence>)->&'static str{
+    if let Some(context)=context{
+        if context.status=="different"{return "context_mismatch";}
+        if context.status!="matching"{return "context_unavailable";}
+    }
+    match (&before.value,&after.value){
+        (Some(a),Some(b)) if a==b=>"literal_agreement",
+        (Some(_),Some(_))=>"potential_discrepancy",
+        _=>"inconclusive",
+    }
 }
 /// Compare an explicitly chosen, case-sensitive field label. Only unique,
 /// nonempty "label: value" lines qualify; repeated labels are ambiguous.
@@ -427,24 +449,37 @@ impl ReadSession{
     }
     /// Authenticated structured discrepancy review, not a semantic classifier.
     pub fn compare_field(&self,before:&str,after:&str,label:&str)->io::Result<FieldComparison>{
-        if !valid_id(before)||!valid_id(after)||label.is_empty()||label.len()>256||label.trim()!=label||
-            label.contains(':')||label.chars().any(char::is_control){
+        self.compare_field_scoped(before,after,label,None)
+    }
+    pub fn compare_field_scoped(&self,before:&str,after:&str,label:&str,context_label:Option<&str>)->io::Result<FieldComparison>{
+        if !valid_id(before)||!valid_id(after)||!field_label_valid(label)||
+            context_label.is_some_and(|scope|!field_label_valid(scope)||scope==label){
             return Err(invalid("invalid field comparison request"));
         }
         let snapshot=parse(&self.payload)?;
-        let inspect=|id:&str|->io::Result<FieldEvidence>{
+        let inspect=|id:&str|->io::Result<(FieldEvidence,Option<FieldEvidence>)>{
             let r:SignedRevision=serde_json::from_slice(snapshot.revisions.get(id).ok_or_else(||invalid("revision not found"))?).map_err(io::Error::other)?;
             let bytes=snapshot.objects.get(r.revision.object.as_str()).ok_or_else(||invalid("missing object"))?;
             let text=if crate::attachments::is_attachment(&r.revision){None}else{std::str::from_utf8(bytes).ok()};
-            Ok(field_evidence(id,crate::identity::fingerprint(&r.author),text,label))
+            let author=crate::identity::fingerprint(&r.author);
+            let context=context_label.map(|scope|field_evidence(id,author.clone(),text,scope));
+            Ok((field_evidence(id,author,text,label),context))
         };
-        let before=inspect(before)?;let after=inspect(after)?;
-        let verdict=match (&before.value,&after.value){
-            (Some(a),Some(b)) if a==b=>"literal_agreement",
-            (Some(_),Some(_))=>"potential_discrepancy",
-            _=>"inconclusive",
+        let (before,bc)=inspect(before)?;let (after,ac)=inspect(after)?;
+        let context=match (context_label,bc,ac){
+            (Some(label),Some(before),Some(after))=>{
+                let status=match (&before.value,&after.value){
+                    (Some(a),Some(b)) if a==b=>"matching",
+                    (Some(_),Some(_))=>"different",
+                    _=>"unavailable",
+                };
+                Some(ContextEvidence{label:label.into(),before,after,status})
+            },
+            (None,None,None)=>None,
+            _=>return Err(invalid("inconsistent context evidence")),
         };
-        Ok(FieldComparison{field:label.into(),before,after,verdict,factual_truth_verified:false,semantic_contradiction_assessed:false})
+        let verdict=field_verdict(&before,&after,context.as_ref());
+        Ok(FieldComparison{field:label.into(),before,after,context,verdict,factual_truth_verified:false,semantic_contradiction_assessed:false})
     }
     pub fn search(&self,query:&str,limit:usize)->io::Result<Vec<crate::search::Hit>>{
         if limit==0||limit>100{return Err(invalid("invalid search limit"));}
@@ -470,7 +505,7 @@ impl ReadSession{
 
 #[derive(Deserialize)]
 #[serde(tag="action",rename_all="snake_case",deny_unknown_fields)]
-enum PrivateQuery{Status,Browse{offset:usize,limit:usize},Read{id:String},Search{query:String,limit:usize},Provenance{id:String},Quote{id:String,quote:String},Compare{before:String,after:String},CompareField{before:String,after:String,label:String}}
+enum PrivateQuery{Status,Browse{offset:usize,limit:usize},Read{id:String},Search{query:String,limit:usize},Provenance{id:String},Quote{id:String,quote:String},Compare{before:String,after:String},CompareField{before:String,after:String,label:String,#[serde(default)] context_label:Option<String>}}
 /// Private local subprocess protocol: length-prefixed passphrase, then bounded JSON.
 /// Paths are launcher-configured; document IDs and search queries stay off argv.
 pub fn query_pipe(path:&Path)->io::Result<()>{
@@ -492,7 +527,7 @@ pub fn query_pipe(path:&Path)->io::Result<()>{
         PrivateQuery::Provenance{id}=>serde_json::to_vec(&session.provenance(&id)?),
         PrivateQuery::Quote{id,quote}=>serde_json::to_vec(&session.quote(&id,&quote)?),
         PrivateQuery::Compare{before,after}=>serde_json::to_vec(&session.compare(&before,&after)?),
-        PrivateQuery::CompareField{before,after,label}=>serde_json::to_vec(&session.compare_field(&before,&after,&label)?),
+        PrivateQuery::CompareField{before,after,label,context_label}=>serde_json::to_vec(&session.compare_field_scoped(&before,&after,&label,context_label.as_deref())?),
     }.map_err(io::Error::other)?;
     if response.len()>8*1024*1024{return Err(invalid("private response too large"));}
     io::stdout().lock().write_all(&response)
@@ -1500,6 +1535,9 @@ mod private_truth_tests{
         let a=add("Échantillon : 24 élèves.",vec![]);
         let b=add("Échantillon : 42 élèves.",vec![a.clone()]);
         let c=add("Third",vec![a.clone(),b.clone()]);
+        let scoped_a=add("Count: 24\nStudy: cohort A",vec![]);
+        let scoped_b=add("Count: 42\nStudy: cohort A",vec![scoped_a.clone()]);
+        let scoped_c=add("Count: 42\nStudy: cohort B",vec![scoped_a.clone()]);
         let path=tmp.path().join("private.nxl");
         let password=b"fixture private truth password";
         create(&root,&path,password).unwrap();
@@ -1531,6 +1569,15 @@ mod private_truth_tests{
         assert_eq!(session.compare_field(&a,&a,"Échantillon").unwrap().verdict,"literal_agreement");
         assert_eq!(session.compare_field(&a,&c,"Échantillon").unwrap().verdict,"inconclusive");
         assert!(session.compare_field(&a,&b,"invalid:label").is_err());
+        let aligned=session.compare_field_scoped(&scoped_a,&scoped_b,"Count",Some("Study")).unwrap();
+        assert_eq!(aligned.verdict,"potential_discrepancy");
+        assert_eq!(aligned.context.unwrap().status,"matching");
+        let mismatched=session.compare_field_scoped(&scoped_a,&scoped_c,"Count",Some("Study")).unwrap();
+        assert_eq!(mismatched.verdict,"context_mismatch");
+        assert_eq!(mismatched.context.unwrap().after.value.as_deref(),Some("cohort B"));
+        assert_eq!(session.compare_field_scoped(&scoped_a,&scoped_b,"Count",Some("Date")).unwrap().verdict,"context_unavailable");
+        assert_eq!(session.compare_field_scoped(&scoped_a,&scoped_a,"Count",Some("Study")).unwrap().verdict,"literal_agreement");
+        assert!(session.compare_field_scoped(&scoped_a,&scoped_b,"Count",Some("Count")).is_err());
     }
 
     #[test]
@@ -1550,7 +1597,7 @@ mod private_truth_tests{
 
     #[test]
     fn field_evidence_rejects_ambiguity_and_bounds(){
-        let check=|body|field_evidence("id","author".into(),Some(body),"Count");
+        let check=|body: &str|field_evidence("id","author".into(),Some(body),"Count");
         let one=check("Other: 1\n Count : 24\r\n");
         assert_eq!(one.status,"unique");assert_eq!(one.line,Some(2));assert_eq!(one.value.as_deref(),Some("24"));
         let duplicate=check("Count: 24\nCount: 24");

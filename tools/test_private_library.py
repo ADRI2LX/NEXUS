@@ -74,3 +74,11 @@ class PrivateLibraryTest(unittest.TestCase):
         self.assertEqual(p.parse(base+b"Count","token"),{"action":"compare_field","before":a,"after":b,"label":"Count"})
         for label in (b"",b"Count%3A",b"Count%0A",b"%20Count"):
             with self.assertRaises(ValueError):p.parse(base+label,"token")
+
+    def test_context_field_form(self):
+        a,b="a"*64,"b"*64
+        base=("csrf=token&action=compare_field&before="+a+"&after="+b+"&label=Count").encode()
+        self.assertEqual(p.parse(base+b"&context_label=Study","token")["context_label"],"Study")
+        self.assertNotIn("context_label",p.parse(base+b"&context_label=","token"))
+        for context in (b"Count",b"Date%3A",b"%0ADate"):
+            with self.assertRaises(ValueError):p.parse(base+b"&context_label="+context,"token")

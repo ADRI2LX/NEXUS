@@ -182,11 +182,16 @@ def parse(raw,csrf):
         ident=fields["id"]
         if len(ident)!=64 or any(c not in "0123456789abcdef" for c in ident):raise ValueError("id")
         return {"action":action,"id":ident}
-    if action=="compare_field" and set(fields)=={"before","after","label"}:
+    if action=="compare_field" and set(fields) in ({"before","after","label"},{"before","after","label","context_label"}):
         label=fields["label"]
-        if not valid_id(fields["before"]) or not valid_id(fields["after"]) or not label or len(label.encode("utf-8"))>256 or label.strip()!=label or ":" in label or any(ord(c)<32 or 127<=ord(c)<=159 for c in label):
+        context=fields.get("context_label","")
+        def valid_label(value):
+            return bool(value) and len(value.encode("utf-8"))<=256 and value.strip()==value and ":" not in value and not any(ord(c)<32 or 127<=ord(c)<=159 for c in value)
+        if not valid_id(fields["before"]) or not valid_id(fields["after"]) or not valid_label(label) or (context and (not valid_label(context) or context==label)):
             raise ValueError("invalid field comparison")
-        return {"action":"compare_field","before":fields["before"],"after":fields["after"],"label":label}
+        request={"action":"compare_field","before":fields["before"],"after":fields["after"],"label":label}
+        if context:request["context_label"]=context
+        return request
     if action=="compare" and set(fields)=={"before","after"}:
         if not valid_id(fields["before"]) or not valid_id(fields["after"]):raise ValueError("invalid comparison IDs")
         return {"action":"compare","before":fields["before"],"after":fields["after"]}
@@ -304,14 +309,22 @@ def view(session,csrf,request=None,result=None):
             if offset+20<result["total"]:body+=button(csrf,"browse","Next page",offset=offset+20)
         body+='</section>'
     elif action=="compare_field":
-        verdict={"literal_agreement":"Literal values agree","potential_discrepancy":"Potential discrepancy: literal values differ","inconclusive":"Inconclusive: unique values unavailable"}
+        verdict={"literal_agreement":"Literal values agree","potential_discrepancy":"Potential discrepancy: literal values differ","inconclusive":"Inconclusive: unique values unavailable","context_mismatch":"Not comparable: declared contexts differ","context_unavailable":"Inconclusive: declared context unavailable"}
         body+='<section class="panel"><h2>Structured claim review</h2><p>Field: '+esc(result["field"])+'</p><h3>'+esc(verdict[result["verdict"]])+'</h3>'
         for key,title in (("before","Before"),("after","After")):
             evidence=result[key]
             body+='<h3>'+title+'</h3><p>Author: <code>'+esc(evidence["author"])+'</code></p><p>Field status: '+esc(evidence["status"])+' · Matches: '+esc(evidence["occurrences"])+'</p>'
             if evidence["line"] is not None:body+='<p>Line '+esc(evidence["line"])+'</p><pre>'+esc(evidence["excerpt"])+'</pre>'
             body+=button(csrf,"read","Read signed source",id=evidence["revision_id"])
-        body+='<div class="notice">Exact field comparison only. Check the entity, date, measurement unit and context before judging a contradiction. Neither value is established as true.</div></section>'
+        context=result.get("context")
+        if context is not None:
+            body+='<h3>Declared context: '+esc(context["label"])+'</h3><p>Context status: '+esc(context["status"])+'</p>'
+            for key,title in (("before","Before context"),("after","After context")):
+                evidence=context[key]
+                body+='<p>'+title+' · '+esc(evidence["status"])+'</p>'
+                if evidence["line"] is not None:body+='<p>Line '+esc(evidence["line"])+'</p><pre>'+esc(evidence["excerpt"])+'</pre>'
+        else:body+='<p>No context label supplied; comparability has not been checked.</p>'
+        body+='<div class="notice">Exact field comparison only. Even matching declared context does not establish semantic equivalence. Check entity, date and measurement unit before judging a contradiction. Neither value is established as true.</div></section>'
     elif action=="compare":
         body+='<section class="panel"><h2>Authenticated revision comparison</h2><p>Before: '+esc(result["before_title"])+' · After: '+esc(result["after_title"])+'</p>'
         body+=button(csrf,"read","Read before",id=result["before_id"])+button(csrf,"read","Read after",id=result["after_id"])
@@ -326,7 +339,7 @@ def view(session,csrf,request=None,result=None):
                 body+='<p>'+esc(change["kind"])+' · Line '+esc(change["line"])+'</p><pre>'+esc(change["text"])+('</pre><p>Line preview truncated.</p>' if change["truncated"] else '</pre>')
             if diff["omitted_changes"]:body+='<p>'+esc(diff["omitted_changes"])+' additional changes not displayed.</p>'
         else:body+='<p>Metadata-only comparison: '+esc(result["diff_status"])+'. No textual differences assessed.</p>'
-        body+=form(csrf,"compare_field",'<input type="hidden" name="before" value="'+esc(result["before_id"])+'"><input type="hidden" name="after" value="'+esc(result["after_id"])+'"><label>Exact field label (e.g. Participants)<input name="label" maxlength="64" required></label><p>Both documents must contain a unique line in the form Label: value.</p><button>Review structured claim</button>')
+        body+=form(csrf,"compare_field",'<input type="hidden" name="before" value="'+esc(result["before_id"])+'"><input type="hidden" name="after" value="'+esc(result["after_id"])+'"><label>Exact field label (e.g. Participants)<input name="label" maxlength="64" required></label><label>Optional context field (e.g. Study or Date)<input name="context_label" maxlength="64"></label><p>Both documents must contain a unique line in the form Label: value. When a context label is supplied, its unique values must agree.</p><button>Review structured claim</button>')
         body+='<div class="notice">Content changes and declared sources do not establish factual contradiction or truth.</div></section>'
     elif action=="provenance":
         revision=result["revision"]
