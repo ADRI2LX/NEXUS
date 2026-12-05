@@ -44,3 +44,7 @@ Desktop packaging now verifies each generated archive with the separate verify_r
     python tools/verify_release.py --directory downloads --version 0.99.0 --platform windows --commit EXPECTED_FULL_SOURCE_SHA
 
 Use the independently expected version, platform and exact commit, not values copied blindly from the evidence. The verifier rejects malformed/duplicate metadata, unexpected build identity, non-regular files, excess bytes, truncation and SHA-256 mismatches. It never extracts or installs the archive. Both files must come from a trusted directory; unsigned evidence does not authenticate the publisher or protect against replacement of both files. Signed distribution, physical acceptance, recovery and independent security review remain required.
+
+
+## CI regression fixes
+Windows workspace publication now flushes a writable, non-truncating handle before the atomic no-overwrite link. Failure to flush remains fatal; regression tests check both the handle mode and that a failed flush cannot publish a destination. Android CI caches Robolectric's instrumented SDK Maven downloads and retries the observed Maven Central HTTP 429 error up to two additional times with backoff. It still fails if no matching rate-limit diagnostic is present or attempts are exhausted; APK publication requires successful tests. A dependency outage is not evidence that the client works or that it is broken. Successful exact-commit CI remains mandatory.

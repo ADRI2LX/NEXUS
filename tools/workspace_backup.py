@@ -108,7 +108,9 @@ def snapshot(source, target, library):
 
 def publish(source, target, *, sqlite_target=False):
     vacant(target, sqlite_target=sqlite_target)
-    with source.open("rb") as stream:
+    # Windows FlushFileBuffers/_commit requires a writable file handle.
+    # The staging file is private and already validated; do not truncate it.
+    with source.open("r+b") as stream:
         os.fsync(stream.fileno())
     # No replacement, including in a race for the final destination filename.
     # Both files are on the same filesystem. Never fall back to unsafe copying.

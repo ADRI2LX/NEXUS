@@ -41,7 +41,28 @@ jobs:
             mkdir -p "android/app/src/main/jniLibs/$abi"
             cp "mobile-core/target/$target/release/libnexus_mobile_core.so" "android/app/src/main/jniLibs/$abi/"
           done
-      - run: gradle --no-daemon -p android testDebugUnitTest assembleDebug
+      - name: Cache Robolectric instrumented Android SDK downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-sdk-v1-${{ runner.os }}-${{ hashFiles('android/app/build.gradle', 'android/app/src/test/**/*.java') }}
+      - name: Run Android tests (bounded retry for Maven rate limiting)
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/nexus-android-tests.log"
+          for attempt in 1 2 3; do
+            if gradle --no-daemon -p android testDebugUnitTest 2>&1 | tee "$log"; then
+              exit 0
+            fi
+            if ! grep -Eq 'HTTP response code: 429 for URL: https://repo\.maven\.apache\.org/maven2/org/robolectric/android-all-instrumented/' "$log"; then
+              exit 1
+            fi
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            echo "Maven Central rate limited SDK retrieval; retry $((attempt + 1)) of 3"
+            sleep "$((attempt * 30))"
+          done
+      - run: gradle --no-daemon -p android assembleDebug
       - name: Verify native libraries are inside APK
         run: |
           unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libnexus_mobile_core.so'

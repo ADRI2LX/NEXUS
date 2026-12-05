@@ -1,6 +1,7 @@
 from contextlib import closing
 from pathlib import Path
 import sqlite3
+import os
 import subprocess
 import tempfile
 import unittest
@@ -121,3 +122,26 @@ class WorkspaceBackupTest(unittest.TestCase):
                 wb.verify_backup(self.binary, self.archive, self.library)
         self.assertEqual(list(self.root.glob(".nexus-verify-*")), [])
         self.assertFalse(self.target.exists())
+
+
+    def test_publish_uses_writable_handle_without_truncating(self):
+        staged = self.root / "staged"
+        staged.write_bytes(b"verified content")
+        real_fsync = os.fsync
+        def checked_fsync(fd):
+            # Empty write must still be permitted by the descriptor access mode.
+            os.write(fd, b"")
+            real_fsync(fd)
+        with patch.object(wb.os, "fsync", side_effect=checked_fsync):
+            wb.publish(staged, self.archive)
+        self.assertEqual(self.archive.read_bytes(), b"verified content")
+        self.assertEqual(staged.read_bytes(), b"verified content")
+
+    def test_fsync_error_does_not_publish(self):
+        staged = self.root / "staged"
+        staged.write_bytes(b"verified content")
+        with patch.object(wb.os, "fsync", side_effect=OSError("sync failed")):
+            with self.assertRaises(OSError):
+                wb.publish(staged, self.archive)
+        self.assertFalse(self.archive.exists())
+        self.assertEqual(staged.read_bytes(), b"verified content")
