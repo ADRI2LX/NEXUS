@@ -1,7 +1,11 @@
 package org.nexus.local;
 
 import android.app.Activity;
-import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.content.res.Configuration;
+import android.os.Build;
+import android.view.WindowInsets;
 import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup;
@@ -23,33 +27,36 @@ import java.util.Collections;
 public final class MainActivity extends Activity {
     private WebView browser;
     private TextView status;
-    private static final int BG=Color.rgb(13,19,28);
-    private static final int TEXT=Color.rgb(233,240,247);
-    private static final int ACCENT=Color.rgb(121,223,190);
+    private int BG,TEXT,ACCENT,PANEL,LINE,MUTED;
+    private String tr(String en,String fr){return java.util.Locale.getDefault().getLanguage().equals("fr")?fr:en;}
+    private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
+        boolean dark=(getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
+        BG=dark?0xff1b201e:0xfff5f3ed;TEXT=dark?0xfff0eee5:0xff252c29;ACCENT=dark?0xffa9ceb2:0xff315d4b;PANEL=dark?0xff242b27:0xfffffefa;LINE=dark?0xff39423b:0xffdddcd2;MUTED=dark?0xffaab5a9:0xff626b64;
         LinearLayout root=new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BG);
-        root.setFitsSystemWindows(true);
+        if(Build.VERSION.SDK_INT>=35){root.setOnApplyWindowInsetsListener((v,insets)->{android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);return insets;});}else root.setFitsSystemWindows(true);
         int pad=(int)(12*getResources().getDisplayMetrics().density);
         LinearLayout header=new LinearLayout(this);
         header.setOrientation(LinearLayout.VERTICAL);
         header.setPadding(pad,pad,pad,pad);
         TextView title=new TextView(this);
-        title.setText("NEXUS  /  LOCAL");
+        title.setText(tr("Nexus / Workspace","Nexus / Espace de travail"));
+        title.setTypeface(Typeface.create("serif",Typeface.NORMAL));
         title.setTextSize(22);
         title.setTextColor(ACCENT);
         header.addView(title);
         status=new TextView(this);
-        status.setTextColor(TEXT);
-        status.setText("Start NEXUS in Termux first, then connect.");
+        status.setTextColor(MUTED);
+        status.setText(tr("Connecting to the local engine…","Connexion au moteur local…"));
         header.addView(status);
         LinearLayout actions=new LinearLayout(this);
-        addButton(actions,"Home",v->openHome());
-        addButton(actions,"Back",v->{if(browser.canGoBack()) browser.goBack();});
-        addButton(actions,"Reload",v->{String u=browser.getUrl(); if(LocalUrl.allowed(u)) browser.reload(); else openHome();});
+        addButton(actions,tr("Home","Accueil"),v->openHome());
+        addButton(actions,tr("Back","Retour"),v->{if(browser.canGoBack()) browser.goBack();});
+        addButton(actions,tr("Reload","Actualiser"),v->{String u=browser.getUrl(); if(LocalUrl.allowed(u)) browser.reload(); else openHome();});
         header.addView(actions);
         root.addView(header);
         browser=new WebView(this);
@@ -76,21 +83,23 @@ public final class MainActivity extends Activity {
                     new ByteArrayInputStream("Local access only".getBytes(StandardCharsets.UTF_8)));
             }
             @Override public void onReceivedError(WebView view,WebResourceRequest request,WebResourceError error){
-                if(request.isForMainFrame()) status.setText("Local server unavailable. Start tools/start_local.py in Termux, then Reload.");
+                if(request.isForMainFrame()) status.setText(tr("Local engine unavailable. Start tools/start_local.py in Termux, then reload.","Moteur indisponible. Lancez tools/start_local.py dans Termux, puis actualisez."));
             }
             @Override public void onPageStarted(WebView view,String url,android.graphics.Bitmap favicon){
-                status.setText("Local workspace · 127.0.0.1:8080");
+                status.setText(tr("Local workspace · 127.0.0.1:8080","Espace local · 127.0.0.1:8080"));
             }
         });
         root.addView(browser,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1));
         setContentView(root);
+        root.requestApplyInsets();
         openHome();
     }
     private void addButton(LinearLayout row,String title,View.OnClickListener listener){
         Button button=new Button(this);
-        button.setText(title);
+        button.setText(title);button.setAllCaps(false);button.setTextColor(ACCENT);button.setMinHeight(dp(48));
+        GradientDrawable d=new GradientDrawable();d.setColor(PANEL);d.setCornerRadius(dp(8));d.setStroke(dp(1),LINE);button.setBackground(d);
         button.setOnClickListener(listener);
-        row.addView(button,new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1);params.setMargins(dp(3),dp(6),dp(3),0);row.addView(button,params);
     }
     private void openHome(){browser.loadUrl(LocalUrl.HOME);}
     @Override protected void onDestroy(){
