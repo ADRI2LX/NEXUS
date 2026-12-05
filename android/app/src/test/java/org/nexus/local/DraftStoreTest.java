@@ -35,6 +35,8 @@ public class DraftStoreTest {
         assertEquals(1,store.search("100%").size());
         assertTrue(store.search("_").isEmpty());
         assertEquals(id,store.save(id,"Science revised","Éducation"));
+        assertEquals("Science revised",store.find(id).title);
+        assertNull(store.find(-1));
         store.close();store=new DraftStore(context);
         assertEquals("Éducation",store.search("Science").get(0).text);
         store.remove(id);

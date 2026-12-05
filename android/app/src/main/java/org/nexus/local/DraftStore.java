@@ -43,6 +43,12 @@ final class DraftStore extends SQLiteOpenHelper {
             return result;
         }finally{db.endTransaction();}
     }
+    Draft find(long id){
+        try(Cursor c=getReadableDatabase().rawQuery("SELECT id,title,body FROM drafts WHERE id=?",new String[]{Long.toString(id)})){
+            if(!c.moveToFirst())return null;
+            return new Draft(c.getLong(0),c.getString(1),c.getString(2));
+        }
+    }
     List<Draft> search(String query){
         String pattern=DraftRules.pattern(query);
         List<Draft> results=new ArrayList<>();

@@ -36,6 +36,10 @@ public final class OfflineActivity extends Activity {
     private int pad;
     private LinearLayout frame;
     private boolean editing;
+    private EditText editorTitle,editorBody;
+    private long editorId;
+    private String initialTitle="",initialBody="";
+    private String lastQuery="";
     private int BG,PANEL,LINE,INK,MUTED,ACCENT,ONACCENT,SOFT,AI;
     private void palette(){
         boolean dark=(getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES;
@@ -54,7 +58,26 @@ public final class OfflineActivity extends Activity {
         palette();
         store=new DraftStore(this);
         pad=(int)(12*getResources().getDisplayMetrics().density);
-        if(saved!=null)pendingExport=saved.getString("export");
+        if(saved!=null){
+            pendingExport=saved.getString("export");
+            lastQuery=saved.getString("query","");
+            if(saved.getBoolean("editing")){
+                long id=saved.getLong("editorId");
+                try{
+                    DraftStore.Draft draft=id==0?null:store.find(id);
+                    edit(draft,saved.getString("body",""));
+                    editorTitle.setText(saved.getString("title",""));
+                    editorBody.setText(saved.getString("body",""));
+                    initialTitle=saved.getString("initialTitle","");
+                    initialBody=saved.getString("initialBody","");
+                    if(id!=0&&draft==null){
+                        initialTitle="";initialBody="";
+                        Toast.makeText(this,tr("Original missing; recovered as a new draft","Original absent ; texte récupéré comme nouveau brouillon"),Toast.LENGTH_LONG).show();
+                    }
+                    return;
+                }catch(RuntimeException e){diagnostic("Restore editor",e);}
+            }
+        }
         home();
     }
     private LinearLayout column(){
@@ -119,7 +142,7 @@ public final class OfflineActivity extends Activity {
         frame.addView(nav,new LinearLayout.LayoutParams(-1,-2));
     }
     private void home(){
-        editing=false;screen();
+        editing=false;editorTitle=null;editorBody=null;screen();
         label(root,"Nexus",25,ACCENT,true);
         label(root,tr("Your personal library","Votre bibliothèque personnelle"),13,MUTED,false);
         LinearLayout hero=column();hero.setPadding(0,dp(18),0,dp(16));root.addView(hero,new LinearLayout.LayoutParams(-1,-2));
@@ -128,13 +151,14 @@ public final class OfflineActivity extends Activity {
         label(hero,tr("Offline · private drafts · unsigned","Hors ligne · brouillons privés · non signés"),12,ACCENT,true);
         pair(hero,tr("+ New draft","+ Nouveau"),()->edit(null),tr("Import text","Importer"),this::importText);
         label(root,tr("Documents","Documents"),21,INK,true);
-        query=field(root,tr("Search title or content","Rechercher un titre ou contenu"),"",200);query.setSingleLine(true);query.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        query=field(root,tr("Search title or content","Rechercher un titre ou contenu"),lastQuery,200);query.setSingleLine(true);query.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         query.setOnEditorActionListener((v,id,event)->{if(id==EditorInfo.IME_ACTION_SEARCH){refresh();((InputMethodManager)getSystemService(Context.INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(query.getWindowToken(),0);return true;}return false;});
         button(root,tr("Search","Rechercher"),this::refresh);
         results=new LinearLayout(this);results.setOrientation(LinearLayout.VERTICAL);root.addView(results);
         refresh();navigation();
     }
     private void refresh(){
+        lastQuery=query.getText().toString();
         results.removeAllViews();
         try{
             java.util.List<DraftStore.Draft> list=store.search(query.getText().toString());
@@ -162,8 +186,12 @@ public final class OfflineActivity extends Activity {
     private void edit(DraftStore.Draft draft){edit(draft,"");}
     private void edit(DraftStore.Draft draft,String imported){
         editing=true;screen();label(root,"Nexus / "+tr("Editor","Éditeur"),13,ACCENT,true);label(root,draft==null?tr("New draft","Nouveau document"):tr("Edit draft","Modifier le document"),26,INK,true);label(root,tr("Private local draft · not digitally signed","Brouillon local privé · non signé"),13,MUTED,false);
-        EditText title=field(root,tr("Title","Titre"),draft==null?"":draft.title,DraftRules.MAX_TITLE);title.setSingleLine(true);
+        editorId=draft==null?0:draft.id;
+        initialTitle=draft==null?"":draft.title;initialBody=draft==null?"":draft.text;
+        EditText title=field(root,tr("Title","Titre"),initialTitle,DraftRules.MAX_TITLE);title.setSingleLine(true);editorTitle=title;
         EditText body=field(root,tr("Knowledge text","Contenu"),draft==null?imported:draft.text,DraftRules.MAX_TEXT);
+        editorBody=body;
+        title.setId(0x100001);body.setId(0x100002);
         body.setMinLines(10);body.setGravity(android.view.Gravity.TOP);body.setLineSpacing(dp(4),1.1f);
         root.addView(action(tr("Save draft","Enregistrer"),true,()->{
             try{store.save(draft==null?0:draft.id,title.getText().toString(),body.getText().toString());home();}
@@ -184,9 +212,26 @@ public final class OfflineActivity extends Activity {
                 .setMessage("This removes the local database entry, not any exported copies.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Delete",(dialog,which)->{store.remove(draft.id);home();}).show());
         }
-        button(root,tr("Cancel / library","Retour à la bibliothèque"),this::home);
+        button(root,tr("Cancel / library","Retour à la bibliothèque"),this::leaveEditor);
     }
-    @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putString("export",pendingExport);}
+    private boolean dirty(){
+        return editing&&editorTitle!=null&&editorBody!=null&&(!initialTitle.equals(editorTitle.getText().toString())||!initialBody.equals(editorBody.getText().toString()));
+    }
+    private void leaveEditor(){
+        if(!dirty()){home();return;}
+        new AlertDialog.Builder(this).setTitle(tr("Unsaved changes","Modifications non enregistrées"))
+            .setMessage(tr("Leave without saving this text?","Quitter sans enregistrer ce texte ?"))
+            .setNegativeButton(tr("Keep editing","Continuer à écrire"),null)
+            .setPositiveButton(tr("Discard","Abandonner"),(d,w)->home()).show();
+    }
+    @Override protected void onSaveInstanceState(Bundle out){
+        super.onSaveInstanceState(out);out.putString("export",pendingExport);out.putString("query",lastQuery);
+        out.putBoolean("editing",editing);
+        if(editing&&editorTitle!=null&&editorBody!=null){
+            out.putLong("editorId",editorId);out.putString("title",editorTitle.getText().toString());out.putString("body",editorBody.getText().toString());
+            out.putString("initialTitle",initialTitle);out.putString("initialBody",initialBody);
+        }
+    }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
         if(request==IMPORT){
@@ -209,6 +254,6 @@ public final class OfflineActivity extends Activity {
         }catch(Exception e){Toast.makeText(this,"Export failed",Toast.LENGTH_LONG).show();}
         finally{pendingExport=null;}
     }
-    @Override public void onBackPressed(){if(editing){home();}else super.onBackPressed();}
+    @Override public void onBackPressed(){if(editing){leaveEditor();}else super.onBackPressed();}
     @Override protected void onDestroy(){if(store!=null)store.close();super.onDestroy();}
 }

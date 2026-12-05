@@ -223,3 +223,6 @@ The local hub now shares the native Android color system, with a responsive navi
 
 ## v0.48: Field Notes design
 The web and Android interfaces adopt a warm editorial design: paper and charcoal surfaces, sage accents, serif headlines, compact document rows and restrained purple accents for AI tools. Both adapt to the system light/dark preference. The web stylesheet is bundled locally, without remote fonts or scripts. Android has a new vector launcher icon and uses the existing draft database without migrations. No new AI capabilities are implied. Automated tests check stylesheet integration and escaped content; physical device visual validation remains outstanding.
+
+## v0.49: reliable mobile editing
+The Android editor restores bounded unsaved text and title after activity recreation using Android saved instance state. Back and cancel prompt before discarding changes; imported unsaved text is also protected. Library search is preserved across screen recreation. The existing database schema is unchanged. This is lifecycle recovery, not guaranteed recovery after force-stop or device failure. Export/share continue to use saved drafts only. Robolectric regression coverage includes editor recreation and database lookup.
