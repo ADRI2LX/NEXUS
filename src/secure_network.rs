@@ -9,6 +9,10 @@ fn certs(path:&Path)->io::Result<Vec<CertificateDer<'static>>>{
     if certificates.is_empty(){return Err(crate::invalid("no certificates"));}
     Ok(certificates)
 }
+pub fn certificate_digest(path:&Path)->io::Result<[u8;32]>{
+    let certificates=certs(path)?;
+    Ok(*blake3::hash(certificates[0].as_ref()).as_bytes())
+}
 fn key(path:&Path)->io::Result<PrivateKeyDer<'static>>{
     rustls_pemfile::private_key(&mut BufReader::new(File::open(path)?))?.ok_or_else(||crate::invalid("no private key"))
 }
