@@ -72,7 +72,7 @@ class Session:
         if request.get("action")=="publish":
             if not self.author:raise ValueError("private publishing disabled")
             return self._run({"action":"publish","expected_author":self.author,"publication":request["publication"]},write=True)
-        if request.get("action") not in ("status","browse","read","search"):raise ValueError("invalid query")
+        if request.get("action") not in ("status","browse","read","search","provenance","quote"):raise ValueError("invalid query")
         return self._run(request)
     def attach(self,metadata,data):
         if not self.author:raise ValueError("private publishing disabled")
@@ -178,10 +178,14 @@ def parse(raw,csrf):
         offset=int(fields["offset"])
         if not 0<=offset<=8192:raise ValueError("offset")
         return {"action":"browse","offset":offset,"limit":20}
-    if action in ("read","download") and set(fields)=={"id"}:
+    if action in ("read","download","provenance") and set(fields)=={"id"}:
         ident=fields["id"]
         if len(ident)!=64 or any(c not in "0123456789abcdef" for c in ident):raise ValueError("id")
         return {"action":action,"id":ident}
+    if action=="quote" and set(fields)=={"id","quote"}:
+        if not valid_id(fields["id"]) or not fields["quote"].strip() or len(fields["quote"].encode("utf-8"))>8192:
+            raise ValueError("invalid quotation")
+        return {"action":"quote","id":fields["id"],"quote":fields["quote"]}
     if action=="search" and set(fields)=={"query"}:
         if not 0<len(fields["query"].encode("utf-8"))<=4096:raise ValueError("query")
         return {"action":"search","query":fields["query"],"limit":20}
@@ -250,9 +254,29 @@ def view(session,csrf,request=None,result=None):
             if offset:body+=button(csrf,"browse","Previous page",offset=max(0,offset-20))
             if offset+20<result["total"]:body+=button(csrf,"browse","Next page",offset=offset+20)
         body+='</section>'
+    elif action=="provenance":
+        revision=result["revision"]
+        body+='<section class="panel"><h2>Verified revision provenance</h2><p>'+esc(revision["title"])+'</p><div class="notice">Signature and stored history verified. Declared sources, author credibility and factual truth are not verified.</div>'
+        body+='<p>Ancestors: '+esc(result["ancestor_count"])+' · Direct children: '+esc(result["children_total"])+'</p>'
+        body+=button(csrf,"read","Read current revision",id=revision["id"])
+        body+='<h3>Direct parents</h3>'
+        for ident in revision["parents"]:body+=button(csrf,"provenance",ident,id=ident)
+        body+='<h3>Direct children (up to 100)</h3>'
+        for ident in result["direct_children"]:body+=button(csrf,"provenance",ident,id=ident)
+        body+='<h3>Authors of this revision and its ancestors</h3><ul>'
+        for author in result["authors"]:body+='<li><code>'+esc(author["fingerprint"])+'</code> · '+esc(author["revisions"])+' revisions · Trust not assessed</li>'
+        body+='</ul><h3>Declared sources</h3><ul>'+''.join('<li>'+esc(s)+'</li>' for s in revision["sources"])+'</ul></section>'
+    elif action=="quote":
+        body+='<section class="panel"><h2>Literal quotation verification</h2><p>'+("Exact quotation found" if result["exact_match"] else "Exact quotation not found")+'</p>'
+        body+='<p>Source author: <code>'+esc(result["source_author"])+'</code></p>'
+        if result["exact_match"]:body+='<p>Byte offset: '+esc(result["byte_offset"])+'</p><pre>'+esc(result["context"])+'</pre>'
+        body+='<div class="notice">Literal matching only. No assessment of paraphrases, credibility or factual truth.</div>'+button(csrf,"read","Return to source",id=result["source_revision"])+'</section>'
     elif action=="read":
         body+='<section class="panel"><h2>'+esc(result["title"])+'</h2><p>Author fingerprint: <code>'+esc(result["author"])+'</code></p><p>'+esc(result["kind"])+' · '+esc(result["bytes"])+' bytes</p>'
-        if result["text"] is not None:body+='<pre>'+esc(result["text"])+'</pre>'
+        body+=button(csrf,"provenance","Explore verified provenance",id=result["id"])
+        if result["text"] is not None:
+            body+='<pre>'+esc(result["text"])+'</pre>'
+            body+=form(csrf,"quote",'<input type="hidden" name="id" value="'+esc(result["id"])+'"><label>Verify literal quotation<textarea name="quote" maxlength="2048" required></textarea></label><button>Verify exact quotation</button>')
         if result["kind"]=="attachment":
             if result["bytes"]<=MAX_ATTACHMENT:body+=button(csrf,"download","Download plaintext attachment",id=result["id"])
             else:body+='<p>Use the terminal to extract this larger attachment.</p>'

@@ -76,7 +76,17 @@ def run(binary):
                         assert response.headers["Content-Disposition"].endswith('.bin"')
                         assert response.headers["Cache-Control"]=="no-store"
                     assert req({"csrf":csrf,"action":"download","id":ident})[0]==400
+                    status,body,_=req({"csrf":csrf,"action":"provenance","id":attachment})
+                    assert status==200 and "Verified revision provenance" in body and "Ancestors: 1" in body
+                    assert "Trust not assessed" in body and ident in body
+                    status,body,_=req({"csrf":csrf,"action":"quote","id":ident,"quote":"secret fixture <script>proof</script>"})
+                    assert status==200 and "Exact quotation found" in body and "&lt;script&gt;" in body and "<script>" not in body
+                    status,body,_=req({"csrf":csrf,"action":"quote","id":ident,"quote":"nonexistent quote"})
+                    assert status==200 and "Exact quotation not found" in body
+                    assert req({"csrf":csrf,"action":"quote","id":attachment,"quote":"binary"})[0]==400
+                    assert vault.read_bytes()==updated
                     assert req({"csrf":csrf,"action":"lock"})[0]==200
+                    assert req({"csrf":csrf,"action":"provenance","id":attachment})[0]==423
                     assert session.is_locked and not session._password and not session._key_password
                     assert req(fields)[0]==423 and vault.read_bytes()==updated
                     assert req(path="/private-library?query=secret")[0]==400

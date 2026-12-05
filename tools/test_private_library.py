@@ -33,3 +33,9 @@ class PrivateLibraryTest(unittest.TestCase):
         self.assertEqual(p.parse(("csrf=token&action=download&id="+ident).encode(),"token"),{"action":"download","id":ident})
         self.assertIn('enctype="multipart/form-data"',p.attachment_form("token"))
         with self.assertRaises(ValueError):p.parse_upload("multipart/form-data; boundary=missing",b"garbage","token")
+
+    def test_private_truth_forms(self):
+        ident="a"*64
+        self.assertEqual(p.parse(("csrf=token&action=provenance&id="+ident).encode(),"token"),{"action":"provenance","id":ident})
+        self.assertEqual(p.parse(("csrf=token&action=quote&id="+ident+"&quote=exact").encode(),"token"),{"action":"quote","id":ident,"quote":"exact"})
+        with self.assertRaises(ValueError):p.parse(("csrf=token&action=quote&id="+ident+"&quote=").encode(),"token")

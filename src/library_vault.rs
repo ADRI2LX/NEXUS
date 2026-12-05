@@ -179,6 +179,27 @@ pub fn verify(path:&Path,password:&[u8])->io::Result<Report>{
 }
 /// An authenticated read-only session. Holds only the bounded decrypted
 /// snapshot in memory. It neither modifies the vault nor materializes a store.
+#[derive(Debug,Serialize)]
+pub struct PrivateProvenance{
+    pub revision:crate::reader::Document,
+    pub ancestor_count:usize,
+    pub direct_children:Vec<String>,
+    pub children_total:usize,
+    pub authors:Vec<PrivateAuthorCount>,
+    pub signature_verified:bool,
+    pub factual_truth_verified:bool,
+}
+#[derive(Debug,Serialize)]
+pub struct PrivateAuthorCount{pub fingerprint:String,pub revisions:usize}
+#[derive(Debug,Serialize)]
+pub struct PrivateQuote{
+    pub source_revision:String,
+    pub source_author:String,
+    pub exact_match:bool,
+    pub byte_offset:Option<usize>,
+    pub context:Option<String>,
+    pub factual_truth_verified:bool,
+}
 pub struct ReadSession{payload:Zeroizing<Vec<u8>>,report:Report}
 impl ReadSession{
     pub fn open(path:&Path,password:&[u8])->io::Result<Self>{
@@ -223,6 +244,51 @@ impl ReadSession{
             sources:r.revision.sources.into_iter().filter(|s|s!=crate::attachments::MARKER).collect(),
             parents:r.revision.parents,kind,text,truncated,bytes:length})
     }
+    /// Authenticated revision graph; no network source verification implied.
+    pub fn provenance(&self,id:&str)->io::Result<PrivateProvenance>{
+        if !valid_id(id){return Err(invalid("invalid revision ID"));}
+        let snapshot=parse(&self.payload)?;
+        let mut graph=BTreeMap::new();
+        let mut children=Vec::new();
+        for (&rid,raw) in &snapshot.revisions{
+            let r:SignedRevision=serde_json::from_slice(raw).map_err(io::Error::other)?;
+            if r.revision.parents.iter().any(|p|p==id){children.push(rid.to_owned());}
+            graph.insert(rid,r);
+        }
+        let revision=self.read(id)?;
+        let mut seen=BTreeSet::new();
+        let mut pending=vec![id.to_owned()];
+        let mut authors=BTreeMap::<String,usize>::new();
+        while let Some(rid)=pending.pop(){
+            if !seen.insert(rid.clone()){continue;}
+            let r=graph.get(rid.as_str()).ok_or_else(||invalid("missing ancestor"))?;
+            *authors.entry(crate::identity::fingerprint(&r.author)).or_default()+=1;
+            pending.extend(r.revision.parents.iter().cloned());
+        }
+        let children_total=children.len();children.truncate(100);
+        Ok(PrivateProvenance{revision,ancestor_count:seen.len().saturating_sub(1),direct_children:children,children_total,
+            authors:authors.into_iter().map(|(fingerprint,revisions)|PrivateAuthorCount{fingerprint,revisions}).collect(),
+            signature_verified:true,factual_truth_verified:false})
+    }
+    /// Literal, case-sensitive search of the complete authenticated text object,
+    /// not just the preview. Unicode byte offsets refer to the original object.
+    pub fn quote(&self,id:&str,quote:&str)->io::Result<PrivateQuote>{
+        if !valid_id(id)||quote.trim().is_empty()||quote.len()>8192{return Err(invalid("invalid quotation request"));}
+        let snapshot=parse(&self.payload)?;
+        let r:SignedRevision=serde_json::from_slice(snapshot.revisions.get(id).ok_or_else(||invalid("revision not found"))?).map_err(io::Error::other)?;
+        if crate::attachments::is_attachment(&r.revision){return Err(invalid("attachment text not available"));}
+        let body=std::str::from_utf8(snapshot.objects.get(r.revision.object.as_str()).ok_or_else(||invalid("missing object"))?).map_err(io::Error::other)?;
+        let offset=body.find(quote);
+        let context=offset.map(|start|{
+            let mut a=start.saturating_sub(160);
+            let mut b=(start+quote.len()+160).min(body.len());
+            while !body.is_char_boundary(a){a+=1;}
+            while !body.is_char_boundary(b){b-=1;}
+            body[a..b].to_owned()
+        });
+        Ok(PrivateQuote{source_revision:id.into(),source_author:crate::identity::fingerprint(&r.author),
+            exact_match:offset.is_some(),byte_offset:offset,context,factual_truth_verified:false})
+    }
     pub fn search(&self,query:&str,limit:usize)->io::Result<Vec<crate::search::Hit>>{
         if limit==0||limit>100{return Err(invalid("invalid search limit"));}
         let terms=crate::search::query_terms(query)?;
@@ -247,7 +313,7 @@ impl ReadSession{
 
 #[derive(Deserialize)]
 #[serde(tag="action",rename_all="snake_case",deny_unknown_fields)]
-enum PrivateQuery{Status,Browse{offset:usize,limit:usize},Read{id:String},Search{query:String,limit:usize}}
+enum PrivateQuery{Status,Browse{offset:usize,limit:usize},Read{id:String},Search{query:String,limit:usize},Provenance{id:String},Quote{id:String,quote:String}}
 /// Private local subprocess protocol: length-prefixed passphrase, then bounded JSON.
 /// Paths are launcher-configured; document IDs and search queries stay off argv.
 pub fn query_pipe(path:&Path)->io::Result<()>{
@@ -266,6 +332,8 @@ pub fn query_pipe(path:&Path)->io::Result<()>{
         PrivateQuery::Browse{offset,limit}=>serde_json::to_vec(&session.browse(offset,limit)?),
         PrivateQuery::Read{id}=>serde_json::to_vec(&session.read(&id)?),
         PrivateQuery::Search{query,limit}=>serde_json::to_vec(&session.search(&query,limit)?),
+        PrivateQuery::Provenance{id}=>serde_json::to_vec(&session.provenance(&id)?),
+        PrivateQuery::Quote{id,quote}=>serde_json::to_vec(&session.quote(&id,&quote)?),
     }.map_err(io::Error::other)?;
     if response.len()>8*1024*1024{return Err(invalid("private response too large"));}
     io::stdout().lock().write_all(&response)
@@ -1252,5 +1320,39 @@ mod tests{
         fs::write(&newer,damaged).unwrap();
         assert!(recover(&newer,PASS,&t.path().join("bad.nxl"),&latest.ciphertext_blake3).is_err());
         assert!(!t.path().join("bad.nxl").exists());
+    }
+}
+
+#[cfg(test)]
+mod private_truth_tests{
+    use super::*;
+    use crate::{history::History,knowledge::{Revision,SignedRevision}};
+    use ed25519_dalek::SigningKey;
+    #[test]
+    fn private_graph_and_literal_quote(){
+        let tmp=tempfile::tempdir().unwrap();
+        let root=tmp.path().join("library");
+        let h=History{objects:root.join("objects"),revisions:root.join("revisions")};
+        let key=SigningKey::from_bytes(&[17;32]);
+        let add=|text:&str,parents:Vec<String>|{
+            let object=crate::put(&h.objects,text.as_bytes()).unwrap();
+            h.append(&SignedRevision::sign(Revision{title:"Evidence".into(),object,parents,sources:vec![]},&key)).unwrap()
+        };
+        let a=add("Échantillon : 24 élèves.",vec![]);
+        let b=add("Second",vec![a.clone()]);
+        let c=add("Third",vec![a.clone(),b.clone()]);
+        let path=tmp.path().join("private.nxl");
+        let password=b"fixture private truth password";
+        create(&root,&path,password).unwrap();
+        let session=ReadSession::open(&path,password).unwrap();
+        let p=session.provenance(&c).unwrap();
+        assert_eq!(p.ancestor_count,2);assert_eq!(p.authors[0].revisions,3);
+        assert!(p.signature_verified);assert!(!p.factual_truth_verified);
+        assert_eq!(session.provenance(&a).unwrap().children_total,2);
+        let q=session.quote(&a,"24 élèves").unwrap();
+        assert!(q.exact_match);assert_eq!(q.context.as_deref(),Some("Échantillon : 24 élèves."));
+        assert!(!q.factual_truth_verified);
+        assert!(!session.quote(&a,"42 élèves").unwrap().exact_match);
+        assert!(session.quote(&a,"").is_err());
     }
 }
