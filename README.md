@@ -267,3 +267,6 @@ Editable documents retain up to 50 saved states, including archive changes. Exis
 
 ## v0.62: visual IDE version history
 Browse saved states, review bounded line diffs and restore a version through the local web/desktop editor. End-to-end tests cover escaped diffs, rejected stale restores and successful restoration. No automatic recovery of unsaved edits yet.
+
+## v0.63: selective signed peer exchange over one TLS connection
+On a trusted LAN use `nexus serve-selection-tls LIB IP:PORT CA CERT KEY REVISION...` and on a receiving peer `nexus pull-selection-tls LIB IP:PORT SERVER_NAME CA CERT KEY`. The sender constructs a temporary snapshot of the selected signed revisions and all ancestors/attachment dependencies, excluding unrelated branches. All clients authenticated by the configured CA may read that snapshot. The receiver downloads to fresh staging, audits integrity and imports parent-first; repeated imports are idempotent but retransmit the snapshot (no resume yet). Existing TLS identity provisioning remains manual. Ancestors may contain sensitive text; review with plan-exchange before serving. Per-store inventory/byte limits apply, plus temporary disk use; this is not Bluetooth, automatic pairing or Internet relay. Use trusted local directories. Physical multi-device testing remains required.

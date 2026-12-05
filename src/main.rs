@@ -39,6 +39,13 @@ fn addr(value:&str)->io::Result<SocketAddr>{value.parse().map_err(|_|err("expect
 fn main()->io::Result<()>{
     let args:Vec<String>=env::args().collect();
     match args.as_slice(){
+        [_,cmd,root,ip,ca,cert,key,heads @ ..] if cmd=="serve-selection-tls"=>{
+            let source=history(root)?;
+            nexus::secure_network::serve_selection(TcpListener::bind(addr(ip)?)?,&source,heads,Path::new(ca),Path::new(cert),Path::new(key))?;
+        },
+        [_,cmd,root,ip,name,ca,cert,key] if cmd=="pull-selection-tls"=>{
+            println!("Imported {} revisions",nexus::secure_network::pull_selection(addr(ip)?,name,&history(root)?,Path::new(ca),Path::new(cert),Path::new(key))?);
+        },
         [_,cmd,file] if cmd=="preview-mobile"=>json(&nexus::mobile::preview(Path::new(file))?)?,
         [_,cmd,root,key,file] if cmd=="import-mobile"=>json(&nexus::mobile::import(&history(root)?,&nexus::keyvault::load_interactive(Path::new(key))?,Path::new(file))?)?,
         [_,cmd,root,file,ids @ ..] if cmd=="export-mobile"=>{
@@ -155,7 +162,7 @@ fn main()->io::Result<()>{
             network::serve(TcpListener::bind(addr(ip)?)?,Path::new(root))?;
         },
         [_,cmd,root,ip] if cmd=="pull"=>println!("Copied {} objects",network::pull(addr(ip)?,Path::new(root))?),
-        _=>return Err(err("Usage: nexus preview-mobile FILE | import-mobile LIB KEY FILE | export-mobile LIB FILE REVISION... | publish-experiment LIB KEY TITLE EXPR EXPECTED [PARENT ...] | reproduce LIB REVISION | plan-exchange SOURCE DEST REVISION... | exchange SOURCE DEST REVISION... | encrypt-backup INPUT OUTPUT | decrypt-backup INPUT OUTPUT | search-vector LIB QUERY | trace LIB REVISION | version | browse LIB OFFSET LIMIT | read-document LIB REVISION | publish-attachment LIB KEY TITLE FILE [PARENT ...] | extract-attachment LIB REVISION FILE | index LIB DB | search-index DB QUERY | verify-quote LIB REVISION QUOTE POLICY | meta-publish LIB KEY TITLE PATCH [PARENT ...] | meta-view LIB HEAD ... | audit LIB | add-large STORE FILE | extract-large STORE ID FILE | pull-library-tls STAGING DEST OBJECTS_ADDR REVISIONS_ADDR SERVER_NAME CA CERT KEY | add STORE FILE | list STORE | sync SOURCE DEST | keygen-protected KEY | keygen KEY | publish LIB KEY TITLE FILE [--parent ID] [--source URL] | inspect LIB ID | heads LIB | search LIB QUERY | sync-history SOURCE DEST | trust POLICY AUTHOR STATUS | assess LIB ID POLICY | verify-wasm FILE EXPECTED | verify-arithmetic EXPR EXPECTED | pull-library STAGING DEST OBJECTS_ADDR REVISIONS_ADDR | serve-tls STORE IP:PORT CA CERT KEY | pull-tls STORE IP:PORT SERVER_NAME CA CERT KEY | serve-public STORE IP:PORT | pull STORE IP:PORT")),
+        _=>return Err(err("Usage: nexus serve-selection-tls LIB IP:PORT CA CERT KEY REVISION... | pull-selection-tls LIB IP:PORT SERVER_NAME CA CERT KEY | preview-mobile FILE | import-mobile LIB KEY FILE | export-mobile LIB FILE REVISION... | publish-experiment LIB KEY TITLE EXPR EXPECTED [PARENT ...] | reproduce LIB REVISION | plan-exchange SOURCE DEST REVISION... | exchange SOURCE DEST REVISION... | encrypt-backup INPUT OUTPUT | decrypt-backup INPUT OUTPUT | search-vector LIB QUERY | trace LIB REVISION | version | browse LIB OFFSET LIMIT | read-document LIB REVISION | publish-attachment LIB KEY TITLE FILE [PARENT ...] | extract-attachment LIB REVISION FILE | index LIB DB | search-index DB QUERY | verify-quote LIB REVISION QUOTE POLICY | meta-publish LIB KEY TITLE PATCH [PARENT ...] | meta-view LIB HEAD ... | audit LIB | add-large STORE FILE | extract-large STORE ID FILE | pull-library-tls STAGING DEST OBJECTS_ADDR REVISIONS_ADDR SERVER_NAME CA CERT KEY | add STORE FILE | list STORE | sync SOURCE DEST | keygen-protected KEY | keygen KEY | publish LIB KEY TITLE FILE [--parent ID] [--source URL] | inspect LIB ID | heads LIB | search LIB QUERY | sync-history SOURCE DEST | trust POLICY AUTHOR STATUS | assess LIB ID POLICY | verify-wasm FILE EXPECTED | verify-arithmetic EXPR EXPECTED | pull-library STAGING DEST OBJECTS_ADDR REVISIONS_ADDR | serve-tls STORE IP:PORT CA CERT KEY | pull-tls STORE IP:PORT SERVER_NAME CA CERT KEY | serve-public STORE IP:PORT | pull STORE IP:PORT")),
     }
     Ok(())
 }

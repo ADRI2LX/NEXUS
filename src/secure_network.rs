@@ -39,3 +39,52 @@ pub fn pull(addr:SocketAddr,name:&str,root:&Path,ca:&Path,cert:&Path,private_key
     let conn=ClientConnection::new(config,name).map_err(error)?;
     pull_protocol(&mut StreamOwned::new(conn,socket),root)
 }
+
+const LIBRARY_MAGIC:&[u8;8]=b"NEXLIB01";
+/// Serve a private, verified snapshot containing only explicitly selected history.
+pub fn serve_selection(listener:TcpListener,source:&crate::history::History,heads:&[String],ca:&Path,cert:&Path,private_key:&Path)->io::Result<()>{
+    use std::io::{Read,Write};
+    let temp=tempfile::tempdir()?;
+    let snapshot=crate::history::History{objects:temp.path().join("objects"),revisions:temp.path().join("revisions")};
+    std::fs::create_dir_all(&snapshot.objects)?;
+    std::fs::create_dir_all(&snapshot.revisions)?;
+    crate::exchange::transfer(source,&snapshot,heads)?;
+    let audit=crate::audit::inspect(&snapshot)?;
+    if !audit.issues.is_empty()||audit.orphan_objects!=0||audit.objects>4096||audit.revisions>4096{return Err(crate::invalid("invalid or oversized sharing snapshot"));}
+    let verifier=WebPkiClientVerifier::builder(Arc::new(roots(ca)?)).build().map_err(error)?;
+    let config=Arc::new(ServerConfig::builder().with_client_cert_verifier(verifier).with_single_cert(certs(cert)?,key(private_key)?).map_err(error)?);
+    for socket in listener.incoming(){
+        let result=(||->io::Result<()>{
+            let socket=socket?;configure(&socket)?;
+            let conn=ServerConnection::new(config.clone()).map_err(error)?;
+            let mut stream=StreamOwned::new(conn,socket);
+            let mut magic=[0;8];stream.read_exact(&mut magic)?;
+            if &magic!=LIBRARY_MAGIC{return Err(crate::invalid("unknown library protocol"));}
+            stream.write_all(LIBRARY_MAGIC)?;stream.flush()?;
+            serve_protocol(&mut stream,&snapshot.objects)?;
+            serve_protocol(&mut stream,&snapshot.revisions)
+        })();
+        if let Err(e)=result{eprintln!("selection session rejected: {e}");}
+    }
+    Ok(())
+}
+/// Download into a fresh staging library, audit it, then import signed revisions.
+/// No old staging contents can accidentally enter the destination.
+pub fn pull_selection(addr:SocketAddr,name:&str,dest:&crate::history::History,ca:&Path,cert:&Path,private_key:&Path)->io::Result<usize>{
+    use std::io::{Read,Write};
+    let temp=tempfile::tempdir()?;
+    let stage=crate::history::History{objects:temp.path().join("objects"),revisions:temp.path().join("revisions")};
+    let config=Arc::new(ClientConfig::builder().with_root_certificates(roots(ca)?).with_client_auth_cert(certs(cert)?,key(private_key)?).map_err(error)?);
+    let name=ServerName::try_from(name.to_owned()).map_err(error)?;
+    let socket=TcpStream::connect_timeout(&addr,Duration::from_secs(10))?;configure(&socket)?;
+    let conn=ClientConnection::new(config,name).map_err(error)?;
+    let mut stream=StreamOwned::new(conn,socket);
+    stream.write_all(LIBRARY_MAGIC)?;stream.flush()?;
+    let mut magic=[0;8];stream.read_exact(&mut magic)?;
+    if &magic!=LIBRARY_MAGIC{return Err(crate::invalid("unknown library protocol"));}
+    pull_protocol(&mut stream,&stage.objects)?;
+    pull_protocol(&mut stream,&stage.revisions)?;
+    let audit=crate::audit::inspect(&stage)?;
+    if !audit.issues.is_empty()||audit.orphan_objects!=0||audit.revisions==0{return Err(crate::invalid("received library failed audit"));}
+    dest.import(&stage)
+}

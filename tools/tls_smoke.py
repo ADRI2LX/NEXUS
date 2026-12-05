@@ -55,6 +55,36 @@ def main(binary):
                 server.terminate()
                 try: server.wait(timeout=5)
                 except subprocess.TimeoutExpired: server.kill()
+        run("keygen","author.key")
+        parent=run("publish","library","author.key","Root","lesson.txt").stdout.strip()
+        (root/"child.txt").write_text("Selected knowledge")
+        selected=run("publish","library","author.key","Child","child.txt","--parent",parent).stdout.strip()
+        (root/"private.txt").write_text("Private knowledge not selected")
+        private=run("publish","library","author.key","Private","private.txt").stdout.strip()
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1",0));port=sock.getsockname()[1]
+        address=f"127.0.0.1:{port}"
+        with subprocess.Popen([binary,"serve-selection-tls","library",address,"ca.pem","server.pem","server.key",selected],cwd=root,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL) as server:
+            try:
+                for attempt in range(100):
+                    if server.poll() is not None:raise RuntimeError("Selection server exited")
+                    try:
+                        with socket.create_connection(("127.0.0.1",port),timeout=0.2):pass
+                        break
+                    except OSError:time.sleep(0.1)
+                else:raise RuntimeError("Selection server not listening")
+                assert run("pull-selection-tls","received",address,"wrong.invalid","ca.pem","client.pem","client.key",check=False).returncode!=0
+                assert "Imported 2 revisions" in run("pull-selection-tls","received",address,"localhost","ca.pem","client.pem","client.key").stdout
+                assert "Imported 0 revisions" in run("pull-selection-tls","received",address,"localhost","ca.pem","client.pem","client.key").stdout
+                assert run("read-document","received",private,check=False).returncode!=0
+                assert run("read-document","received",parent).returncode==0
+                assert run("read-document","received",selected).returncode==0
+                assert len(list((root/"received"/"objects").iterdir()))==2
+                run("audit","received")
+            finally:
+                server.terminate()
+                try:server.wait(timeout=5)
+                except subprocess.TimeoutExpired:server.kill();server.wait()
     print("TLS smoke test passed")
 if __name__=="__main__":
     main(sys.argv[1])
