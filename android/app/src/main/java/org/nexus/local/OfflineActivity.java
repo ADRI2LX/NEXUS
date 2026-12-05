@@ -664,7 +664,8 @@ public final class OfflineActivity extends Activity {
         title.setId(0x100001);body.setId(0x100002);
         body.setMinLines(10);body.setGravity(android.view.Gravity.TOP);body.setLineSpacing(dp(4),1.1f);
         root.addView(action(tr("Save draft","Enregistrer"),true,()->{
-            try{store.save(draft==null?0:draft.id,title.getText().toString(),body.getText().toString());home();}
+            try{store.saveChecked(draft==null?0:draft.id,title.getText().toString(),body.getText().toString(),initialTitle,initialBody);home();}
+            catch(DraftStore.Conflict e){Toast.makeText(this,tr("Draft changed. Copy your edits before reopening.","Document modifié. Copiez vos modifications avant de le rouvrir."),Toast.LENGTH_LONG).show();}
             catch(RuntimeException e){diagnostic("Save draft",e);Toast.makeText(this,tr("Unable to save","Enregistrement impossible")+" ("+e.getClass().getSimpleName()+")",Toast.LENGTH_LONG).show();}
         }),new LinearLayout.LayoutParams(-1,-2));
         if(draft!=null){
@@ -680,7 +681,7 @@ public final class OfflineActivity extends Activity {
             });
             button(root,tr("Delete saved draft","Supprimer le document enregistré"),()->new AlertDialog.Builder(this).setTitle("Delete draft?")
                 .setMessage("This removes the local database entry, not any exported copies.")
-                .setNegativeButton("Cancel",null).setPositiveButton("Delete",(dialog,which)->{try{store.remove(draft.id);home();}catch(RuntimeException e){diagnostic("Delete draft",e);Toast.makeText(this,tr("Delete failed","Suppression impossible"),Toast.LENGTH_LONG).show();}}).show());
+                .setNegativeButton("Cancel",null).setPositiveButton("Delete",(dialog,which)->{try{store.removeChecked(draft.id,initialTitle,initialBody);home();}catch(RuntimeException e){diagnostic("Delete draft",e);Toast.makeText(this,tr("Delete failed","Suppression impossible"),Toast.LENGTH_LONG).show();}}).show());
         }
         button(root,tr("Cancel / library","Retour à la bibliothèque"),this::leaveEditor);
     }

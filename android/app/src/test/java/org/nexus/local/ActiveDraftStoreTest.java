@@ -73,4 +73,37 @@ public class ActiveDraftStoreTest {
         }
         assertFalse(store.isEncrypted());assertEquals("Original",store.find(id).text);
     }
+
+    @Test public void deletedIdsAreNotReusedAfterReopen(){
+        long first=store.save(0,"First","Original");
+        store.migrateActive();
+        long second=store.save(0,"Second","Evidence");
+        store.remove(second);
+        store.close();store=new DraftStore(context,new ActiveDraftStore(context,create->key));
+        long third=store.save(0,"Third","New evidence");
+        assertTrue(third>second);
+        store.remove(first);store.remove(third);
+        assertTrue(store.save(0,"Fourth","After empty library")>third);
+    }
+    @Test public void staleEditorCannotOverwriteOrDeleteNewerText(){
+        long id=store.save(0,"Title","Original");
+        store.migrateActive();
+        store.saveChecked(id,"Updated","New text","Title","Original");
+        try{store.saveChecked(id,"Stale","Old edit","Title","Original");fail("Stale save accepted");}
+        catch(DraftStore.Conflict expected){}
+        try{store.removeChecked(id,"Title","Original");fail("Stale delete accepted");}
+        catch(DraftStore.Conflict expected){}
+        assertEquals("New text",store.find(id).text);
+    }
+    @Test public void legacyEncryptedFormatRemainsReadableAndUpgrades()throws Exception{
+        store.close();
+        byte[] legacy="{\"format\":\"nexus-active-drafts-v1\",\"rows\":[{\"id\":17,\"updated\":1,\"title\":\"Old\",\"body\":\"Text\"}]}".getBytes(StandardCharsets.UTF_8);
+        Files.write(path.toPath(),DeviceDraftVault.seal(key,legacy));
+        store=new DraftStore(context,new ActiveDraftStore(context,create->key));
+        assertEquals("Text",store.find(17).text);
+        long id=store.save(0,"New","Evidence");
+        assertEquals(18,id);
+        store.remove(id);
+        assertEquals(19,store.save(0,"Next","Evidence"));
+    }
 }

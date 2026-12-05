@@ -20,15 +20,24 @@ final class DraftStore extends SQLiteOpenHelper {
     void migrateActive(){
         synchronized(DraftStore.class){
             if(active.selected())throw new IllegalStateException("Active encryption already selected");
-            List<ActiveDraftStore.Row> rows=new ArrayList<>();
+            List<ActiveDraftStore.Row> rows=new ArrayList<>();long bytes=0;
             try(Cursor c=getReadableDatabase().rawQuery("SELECT id,title,body,updated FROM drafts ORDER BY id",null)){
                 while(c.moveToNext()){
                     if(rows.size()>=LIMIT)throw new IllegalStateException("Draft limit");
-                    rows.add(new ActiveDraftStore.Row(c.getLong(0),c.getString(1),c.getString(2),c.getLong(3)));
+                    String title=c.getString(1),body=c.getString(2);
+                    bytes+=title.getBytes(java.nio.charset.StandardCharsets.UTF_8).length+body.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+                    if(bytes>DraftBackup.MAX_BYTES)throw new IllegalStateException("Migration exceeds encrypted storage limit");
+                    rows.add(new ActiveDraftStore.Row(c.getLong(0),title,body,c.getLong(3)));
                 }
             }
-            active.write(rows,true);
-            if(active.load().size()!=rows.size())throw new IllegalStateException("Migration verification failed");
+            active.create(rows);
+            List<ActiveDraftStore.Row> verified=active.load();
+            if(verified.size()!=rows.size())throw new IllegalStateException("Migration verification failed");
+            for(int i=0;i<rows.size();i++){
+                ActiveDraftStore.Row a=rows.get(i),b=verified.get(i);
+                if(a.id!=b.id||a.updated!=b.updated||!a.title.equals(b.title)||!a.body.equals(b.body))
+                    throw new IllegalStateException("Migration verification failed");
+            }
         }
     }
     @Override public void onCreate(SQLiteDatabase db){
@@ -41,6 +50,22 @@ final class DraftStore extends SQLiteOpenHelper {
         try(Cursor c=db.rawQuery("PRAGMA secure_delete=ON",null)){
             if(!c.moveToFirst()||c.getInt(0)!=1)throw new IllegalStateException("SQLite configuration failed");
         }
+    }
+    static final class Conflict extends IllegalStateException {
+        Conflict(){super("Draft changed; reopen before saving or deleting");}
+    }
+    private void checkOriginal(long id,String originalTitle,String originalBody){
+        Draft current=find(id);
+        if(current==null||!current.title.equals(originalTitle)||!current.text.equals(originalBody))throw new Conflict();
+    }
+    long saveChecked(long id,String title,String body,String originalTitle,String originalBody){
+        synchronized(DraftStore.class){
+            if(id!=0)checkOriginal(id,originalTitle,originalBody);
+            return save(id,title,body);
+        }
+    }
+    void removeChecked(long id,String originalTitle,String originalBody){
+        synchronized(DraftStore.class){checkOriginal(id,originalTitle,originalBody);remove(id);}
     }
     long save(long id,String title,String body){
         synchronized(DraftStore.class){
