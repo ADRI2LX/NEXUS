@@ -181,6 +181,11 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
                 elif route=="/network":
                     content=workspace.network()
                     title="Network"
+                elif route=="/experiment":
+                    rid=api.one(params,"id","")
+                    if not api.ID.fullmatch(rid):self.send_error(400);return
+                    content=workspace.experiment_view(report("reproduce",str(library),rid))
+                    title="Experiment"
                 elif parsed.path in ("/revision","/document","/provenance"):
                     rid=params.get("id",[""])[0]
                     if len(rid)!=64 or any(c not in "0123456789abcdef" for c in rid):
@@ -190,7 +195,10 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
                     if parsed.path=="/provenance":
                         content=workspace.provenance(run("trace",str(library),rid))
                     elif parsed.path=="/document":
-                        content=document_html(run("read-document",str(library),rid))+'<p><a href="/provenance?id='+rid+'">Trace provenance</a></p>'
+                        doc=run("read-document",str(library),rid)
+                        content=document_html(doc)+'<p><a href="/provenance?id='+rid+'">Trace provenance</a></p>'
+                        if "urn:nexus:experiment:arithmetic-v1" in doc["sources"]:
+                            content+='<p><a class="btn" href="/experiment?id='+rid+'">Reproduce signed experiment</a></p>'
                     else:
                         content='<p><a href="/">Back</a></p><pre>'+html.escape(json.dumps(run("inspect",str(library),rid),indent=2,ensure_ascii=False))+'</pre>'
                 else:

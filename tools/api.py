@@ -25,5 +25,9 @@ def dispatch(route,params,run,report,library,version):
         ident=one(params,"id","")
         if not ID.fullmatch(ident):raise BadRequest("invalid revision ID")
         return run("read-document" if route.endswith("/document") else "trace",str(library),ident)
+    if route=="/api/v1/experiment":
+        ident=one(params,"id","")
+        if not ID.fullmatch(ident):raise BadRequest("invalid revision ID")
+        return report("reproduce",str(library),ident)
     if route=="/api/v1/audit":return report("audit",str(library))
     raise KeyError("unknown API endpoint")
