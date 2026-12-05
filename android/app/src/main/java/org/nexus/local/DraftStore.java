@@ -49,13 +49,27 @@ final class DraftStore extends SQLiteOpenHelper {
             return new Draft(c.getLong(0),c.getString(1),c.getString(2));
         }
     }
-    List<Draft> search(String query){
+    static final class Page{
+        final List<Draft> drafts;final int total,offset;
+        Page(List<Draft> drafts,int total,int offset){this.drafts=drafts;this.total=total;this.offset=offset;}
+    }
+    private static final String MATCH="title LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\'";
+    List<Draft> search(String query){return page(query,0,100,false).drafts;}
+    Page page(String query,int offset,int limit,boolean alphabetical){
+        if(offset<0||offset>LIMIT||limit<1||limit>100)throw new IllegalArgumentException("Page limit");
         String pattern=DraftRules.pattern(query);
+        SQLiteDatabase db=getReadableDatabase();
+        int total;
+        try(Cursor c=db.rawQuery("SELECT count(*) FROM drafts WHERE "+MATCH,new String[]{pattern,pattern})){
+            c.moveToFirst();total=c.getInt(0);
+        }
+        offset=Math.min(offset,total==0?0:((total-1)/limit)*limit);
         List<Draft> results=new ArrayList<>();
-        try(Cursor c=getReadableDatabase().rawQuery("SELECT id,title,body FROM drafts WHERE title LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\' ORDER BY updated DESC,id DESC LIMIT 100",new String[]{pattern,pattern})){
+        String order=alphabetical?"title COLLATE NOCASE ASC,id ASC":"updated DESC,id DESC";
+        try(Cursor c=db.rawQuery("SELECT id,title,body FROM drafts WHERE "+MATCH+" ORDER BY "+order+" LIMIT ? OFFSET ?",new String[]{pattern,pattern,Integer.toString(limit),Integer.toString(offset)})){
             while(c.moveToNext())results.add(new Draft(c.getLong(0),c.getString(1),c.getString(2)));
         }
-        return results;
+        return new Page(results,total,offset);
     }
     List<DraftBackup.Entry> backup(){
         List<DraftBackup.Entry> rows=new ArrayList<>();

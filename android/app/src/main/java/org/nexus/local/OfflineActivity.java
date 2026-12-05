@@ -40,6 +40,9 @@ public final class OfflineActivity extends Activity {
     private long editorId;
     private String initialTitle="",initialBody="";
     private String lastQuery="";
+    private int pageOffset;
+    private boolean alphabetical;
+    private static final int PAGE_SIZE=20;
     private int BG,PANEL,LINE,INK,MUTED,ACCENT,ONACCENT,SOFT,AI;
     private void palette(){
         boolean dark=(getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES;
@@ -60,7 +63,7 @@ public final class OfflineActivity extends Activity {
         pad=(int)(12*getResources().getDisplayMetrics().density);
         if(saved!=null){
             pendingExport=saved.getString("export");
-            lastQuery=saved.getString("query","");
+            lastQuery=saved.getString("query","");pageOffset=saved.getInt("pageOffset");alphabetical=saved.getBoolean("alphabetical");
             if(saved.getBoolean("editing")){
                 long id=saved.getLong("editorId");
                 try{
@@ -186,6 +189,7 @@ public final class OfflineActivity extends Activity {
         query=field(root,tr("Search title or content","Rechercher un titre ou contenu"),lastQuery,200);query.setSingleLine(true);query.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         query.setOnEditorActionListener((v,id,event)->{if(id==EditorInfo.IME_ACTION_SEARCH){refresh();((InputMethodManager)getSystemService(Context.INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(query.getWindowToken(),0);return true;}return false;});
         button(root,tr("Search","Rechercher"),this::refresh);
+        button(root,alphabetical?tr("Sort: title (A–Z)","Tri : titre (A–Z)"):tr("Sort: recently updated","Tri : modification récente"),()->{alphabetical=!alphabetical;pageOffset=0;lastQuery=query.getText().toString();home();});
         results=new LinearLayout(this);results.setOrientation(LinearLayout.VERTICAL);root.addView(results);
         refresh();
         label(root,tr("Library care","Gestion de la bibliothèque"),18,INK,true);
@@ -194,15 +198,16 @@ public final class OfflineActivity extends Activity {
         navigation();
     }
     private void refresh(){
-        lastQuery=query.getText().toString();
+        String current=query.getText().toString();if(!current.equals(lastQuery))pageOffset=0;lastQuery=current;
         results.removeAllViews();
         try{
-            java.util.List<DraftStore.Draft> list=store.search(query.getText().toString());
-            label(results,list.size()+tr(" results · up to 100"," résultats · 100 max."),12,MUTED,true);
+            DraftStore.Page page=store.page(lastQuery,pageOffset,PAGE_SIZE,alphabetical);pageOffset=page.offset;
+            java.util.List<DraftStore.Draft> list=page.drafts;
+            label(results,page.total+tr(" documents"," documents")+(page.total>0?" · "+(pageOffset+1)+"–"+(pageOffset+list.size()):""),12,MUTED,true);
             if(list.isEmpty()){
                 LinearLayout empty=card(results);
-                label(empty,tr("Your first page starts here","Votre première page commence ici"),19,INK,false).setTypeface(Typeface.create("serif",Typeface.NORMAL));
-                label(empty,tr("Create or import a draft to get started.","Créez ou importez un document pour commencer."),14,MUTED,false);
+                label(empty,lastQuery.isEmpty()?tr("Your first page starts here","Votre première page commence ici"):tr("No matching documents","Aucun résultat"),19,INK,false).setTypeface(Typeface.create("serif",Typeface.NORMAL));
+                label(empty,lastQuery.isEmpty()?tr("Create or import a draft to get started.","Créez ou importez un document pour commencer."):tr("Try a different search.","Essayez une autre recherche."),14,MUTED,false);
             }
             for(DraftStore.Draft d:list){
                 LinearLayout item=card(results);
@@ -213,6 +218,8 @@ public final class OfflineActivity extends Activity {
                 item.setContentDescription(d.title);item.setClickable(true);item.setFocusable(true);item.setOnClickListener(v->edit(d));
                 label(item,tr("Read or edit →","Lire ou modifier →"),13,ACCENT,true);
             }
+            if(pageOffset>0)button(results,tr("Previous page","Page précédente"),()->{pageOffset=Math.max(0,pageOffset-PAGE_SIZE);refresh();});
+            if(pageOffset+list.size()<page.total)button(results,tr("Next page","Page suivante"),()->{pageOffset+=PAGE_SIZE;refresh();});
         }catch(RuntimeException e){
             diagnostic("Read drafts",e);LinearLayout error=card(results);
             label(error,tr("Library unavailable","Bibliothèque indisponible"),18,INK,true);
@@ -261,7 +268,7 @@ public final class OfflineActivity extends Activity {
             .setPositiveButton(tr("Discard","Abandonner"),(d,w)->home()).show();
     }
     @Override protected void onSaveInstanceState(Bundle out){
-        super.onSaveInstanceState(out);out.putString("export",pendingExport);out.putString("query",lastQuery);
+        super.onSaveInstanceState(out);out.putString("export",pendingExport);out.putString("query",lastQuery);out.putInt("pageOffset",pageOffset);out.putBoolean("alphabetical",alphabetical);
         out.putBoolean("editing",editing);
         if(editing&&editorTitle!=null&&editorBody!=null){
             out.putLong("editorId",editorId);out.putString("title",editorTitle.getText().toString());out.putString("body",editorBody.getText().toString());

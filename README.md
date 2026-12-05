@@ -229,3 +229,6 @@ The Android editor restores bounded unsaved text and title after activity recrea
 
 ## v0.50: mobile library backups
 Android can export its private unsigned draft library as a versioned JSON file (up to 4 MiB), and restore it through the document picker after explicit confirmation. Restoration validates the complete input, skips identical title/body pairs and inserts new drafts in a single transaction without overwriting existing documents. Backup files are unencrypted and must be stored securely. This is not the signed Rust bundle format. Large libraries beyond the limit require individual export. File picker operations remain synchronous and need physical-device performance tests.
+
+## v0.51: paginated mobile library
+Native draft search displays the actual match count with 20 documents per page and previous/next navigation, removing the old inaccessible-results limit of 100. Users can toggle recent-update or alphabetical title order; the query, page and sort survive activity recreation. Database schema unchanged. Native SQLite tests cover page boundaries and sorting. Alphabetical ordering uses SQLite NOCASE, not locale-aware collation.

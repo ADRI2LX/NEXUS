@@ -25,6 +25,17 @@ public class DraftStoreTest {
         if(store!=null)store.close();
         context.deleteDatabase("drafts.db");
     }
+    @Test public void paginationAndSorting(){
+        for(int i=0;i<45;i++)store.save(0,String.format(java.util.Locale.ROOT,"Note %02d",44-i),"Content");
+        DraftStore.Page a=store.page("Note",0,20,true);
+        DraftStore.Page b=store.page("Note",20,20,true);
+        DraftStore.Page c=store.page("Note",40,20,true);
+        assertEquals(45,a.total);assertEquals(20,a.drafts.size());assertEquals(20,b.drafts.size());assertEquals(5,c.drafts.size());
+        assertEquals("Note 00",a.drafts.get(0).title);
+        assertEquals("Note 20",b.drafts.get(0).title);
+        assertEquals(40,store.page("Note",100,20,true).offset);
+        assertEquals(0,store.page("Unknown",100,20,true).total);
+    }
     @Test public void freshLibraryCrudAndReopen(){
         assertTrue(store.search("").isEmpty());
         try(Cursor c=store.getReadableDatabase().rawQuery("PRAGMA secure_delete",null)){
