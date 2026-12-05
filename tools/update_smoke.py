@@ -2,7 +2,7 @@
 import json,pathlib,re,subprocess,sys,tempfile,threading,urllib.request,urllib.error
 from urllib.parse import urlencode
 from http.server import HTTPServer
-import hub
+import hub,download_update,io
 def main(binary):
     binary=pathlib.Path(binary).resolve(strict=True)
     with tempfile.TemporaryDirectory() as name:
@@ -20,6 +20,31 @@ def main(binary):
         assert run("check-update",manifest,"0"*64,current,"android",check=False).returncode!=0
         assert run("check-update",manifest,pin,current,"ios",check=False).returncode!=0
         assert json.loads(run("verify-update-package",manifest,pin,current,"android",artifact).stdout)["package_verified"]
+        # Inject a fake HTTP source; real signed manifest and engine verification.
+        class Response(io.BytesIO):
+            status=200
+            def __init__(self,payload,url):
+                super().__init__(payload);self.url=url;self.headers={"Content-Length":str(len(payload))}
+            def geturl(self):return self.url
+        class Opener:
+            def __init__(self,payload):self.payload=payload
+            def open(self,request,timeout):
+                assert request.full_url==download_update.REPO+"v"+newer+"/nexus.apk"
+                return Response(self.payload,request.full_url)
+        output=root/"downloads";output.mkdir()
+        result=download_update.download(binary,manifest,pin,"android",output,opener=Opener(b"synthetic package"))
+        assert result["package_verified"] and not result["installed"]
+        assert (output/"nexus.apk").read_bytes()==b"synthetic package"
+        try:download_update.download(binary,manifest,pin,"android",output,opener=Opener(b"synthetic package"))
+        except FileExistsError:pass
+        else:raise AssertionError("download overwrite")
+        bad=root/"bad-download";bad.mkdir()
+        try:download_update.download(binary,manifest,pin,"android",bad,opener=Opener(b"Xynthetic package"))
+        except subprocess.CalledProcessError:pass
+        else:raise AssertionError("corrupt download accepted")
+        assert not list(bad.iterdir())
+        assert not download_update.allowed_url("https://github.com.evil.invalid/ADRI2LX/NEXUS/releases/download/v1/x")
+        assert not download_update.allowed_url("http://release-assets.githubusercontent.com/file")
         artifact.write_bytes(b"altered package")
         assert run("verify-update-package",manifest,pin,current,"android",artifact,check=False).returncode!=0
         doc=root/"lesson.txt";doc.write_bytes("Éducation et maji".encode())

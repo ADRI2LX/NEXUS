@@ -362,3 +362,6 @@ Desktop backup operations now use the shared original NEXBAK01 encryption implem
 
 ## v0.89: encrypted backup screens
 Android and iOS can export and restore authenticated encrypted signed text batches through OS file pickers. Explicit passphrase confirmation on export, password fields, background worker for KDF, and no overwrite on restore. Whole collection must fit the 1 MiB plaintext batch limit. This is not an encrypted filesystem, full device backup, or lost-password recovery. The update verifier remains available. Versions aligned to 0.89.0.
+
+## v0.90: verified release downloader
+The explicit desktop CLI helper tools/download_update.py downloads only an independently approved newer signed release from the repository's GitHub Releases URL, restricts redirects, bounds transfer size, verifies the exact bytes using the engine and publishes without replacement. It never runs an installer. Regression tests inject network responses and check real signature/hash enforcement. No official release credentials or actual release assets are created by this feature. See docs/updates.md.
