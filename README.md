@@ -217,3 +217,6 @@ A physical-device screenshot reported "Unable to read local drafts" at startup. 
 
 ## v0.46: native Android workspace redesign
 The offline library has a new visual hierarchy, a hero panel, primary/secondary actions, bottom navigation, search from the keyboard, document cards with real excerpts and explicit empty/error states. The editor uses consistent colors and typography. No database migration or fake model/network metrics. French and English labels follow system language. Full engine access still requires the separate loopback server. Visual quality and runtime behavior require device confirmation.
+
+## v0.47: unified web design
+The local hub now shares the native Android color system, with a responsive navigation rail, accessible focus states, real document cards, empty states and links to existing tools. No remote fonts, scripts or tracking; existing local routes and security policy remain unchanged. The old V0.14 demo screenshot is not the current workspace. Android remains at APK version 0.46; the Rust/web engine is 0.47.
