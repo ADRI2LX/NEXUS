@@ -1,3 +1,4 @@
+pub mod peers;
 pub mod discovery;
 pub mod mobile;
 pub mod experiment;

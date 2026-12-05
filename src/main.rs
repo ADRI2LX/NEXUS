@@ -39,6 +39,19 @@ fn addr(value:&str)->io::Result<SocketAddr>{value.parse().map_err(|_|err("expect
 fn main()->io::Result<()>{
     let args:Vec<String>=env::args().collect();
     match args.as_slice(){
+        [_,cmd,db,id,pin,label,name] if cmd=="peer-approve"=>nexus::peers::approve(Path::new(db),id,pin,label,name)?,
+        [_,cmd,db] if cmd=="peer-list"=>json(&nexus::peers::list(Path::new(db))?)?,
+        [_,cmd,db,id] if cmd=="peer-revoke"=>nexus::peers::revoke(Path::new(db),id)?,
+        [_,cmd,db,id,cache,root,ip,ca,cert,key,attempts] if cmd=="pull-known-peer"=>{
+            let attempts=attempts.parse::<usize>().map_err(|_|err("expected attempt count 1–5"))?;
+            if !(1..=5).contains(&attempts){return Err(err("expected attempt count 1–5"));}
+            let peer=nexus::peers::approved(Path::new(db),id)?;
+            let endpoint=nexus::peers::endpoint(ip)?;
+            let (stage,dest)=separate_histories(cache,root)?;
+            nexus::peers::ensure_outside(Path::new(db),&[Path::new(cache),Path::new(root)])?;
+            let report=nexus::secure_network::pull_selection_pinned(endpoint.into(),&peer.hostname,&dest,&stage,Path::new(ca),Path::new(cert),Path::new(key),attempts,&peer.certificate)?;
+            println!("Imported {} revisions",report.imported);json(&report)?;
+        },
         [_,cmd,bind,port,identity,cert] if cmd=="announce-peer"=>{
             let port=port.parse::<u16>().map_err(|_|err("invalid TLS port"))?;
             let key=nexus::keyvault::load_interactive(Path::new(identity))?;
@@ -200,7 +213,7 @@ fn main()->io::Result<()>{
             network::serve(TcpListener::bind(addr(ip)?)?,Path::new(root))?;
         },
         [_,cmd,root,ip] if cmd=="pull"=>println!("Copied {} objects",network::pull(addr(ip)?,Path::new(root))?),
-        _=>return Err(err("Usage: nexus pull-paired-tls CACHE LIB IP:PORT SERVER_NAME CA CERT KEY ATTEMPTS CERT_FINGERPRINT | announce-peer IP:UDP_PORT TLS_PORT IDENTITY_KEY TLS_CERT | discover-peers IPv4:UDP_PORT SECONDS | retry-selection-tls CACHE LIB IP:PORT SERVER_NAME CA CERT KEY ATTEMPTS | resume-selection-tls CACHE LIB IP:PORT SERVER_NAME CA CERT KEY | quote-evidence LIB REVISION QUOTE | serve-selection-tls LIB IP:PORT CA CERT KEY REVISION... | pull-selection-tls LIB IP:PORT SERVER_NAME CA CERT KEY | preview-mobile FILE | import-mobile LIB KEY FILE | export-mobile LIB FILE REVISION... | publish-experiment LIB KEY TITLE EXPR EXPECTED [PARENT ...] | reproduce LIB REVISION | plan-exchange SOURCE DEST REVISION... | exchange SOURCE DEST REVISION... | encrypt-backup INPUT OUTPUT | decrypt-backup INPUT OUTPUT | search-vector LIB QUERY | trace LIB REVISION | version | browse LIB OFFSET LIMIT | read-document LIB REVISION | publish-attachment LIB KEY TITLE FILE [PARENT ...] | extract-attachment LIB REVISION FILE | index LIB DB | search-index DB QUERY | verify-quote LIB REVISION QUOTE POLICY | meta-publish LIB KEY TITLE PATCH [PARENT ...] | meta-view LIB HEAD ... | audit LIB | add-large STORE FILE | extract-large STORE ID FILE | pull-library-tls STAGING DEST OBJECTS_ADDR REVISIONS_ADDR SERVER_NAME CA CERT KEY | add STORE FILE | list STORE | sync SOURCE DEST | keygen-protected KEY | keygen KEY | publish LIB KEY TITLE FILE [--parent ID] [--source URL] | inspect LIB ID | heads LIB | search LIB QUERY | sync-history SOURCE DEST | trust POLICY AUTHOR STATUS | assess LIB ID POLICY | verify-wasm FILE EXPECTED | verify-arithmetic EXPR EXPECTED | pull-library STAGING DEST OBJECTS_ADDR REVISIONS_ADDR | serve-tls STORE IP:PORT CA CERT KEY | pull-tls STORE IP:PORT SERVER_NAME CA CERT KEY | serve-public STORE IP:PORT | pull STORE IP:PORT")),
+        _=>return Err(err("Usage: nexus peer-approve DB ID CERT_FINGERPRINT LABEL HOSTNAME | peer-list DB | peer-revoke DB ID | pull-known-peer DB ID CACHE LIB IPv4:PORT CA CERT KEY ATTEMPTS | pull-paired-tls CACHE LIB IP:PORT SERVER_NAME CA CERT KEY ATTEMPTS CERT_FINGERPRINT | announce-peer IP:UDP_PORT TLS_PORT IDENTITY_KEY TLS_CERT | discover-peers IPv4:UDP_PORT SECONDS | retry-selection-tls CACHE LIB IP:PORT SERVER_NAME CA CERT KEY ATTEMPTS | resume-selection-tls CACHE LIB IP:PORT SERVER_NAME CA CERT KEY | quote-evidence LIB REVISION QUOTE | serve-selection-tls LIB IP:PORT CA CERT KEY REVISION... | pull-selection-tls LIB IP:PORT SERVER_NAME CA CERT KEY | preview-mobile FILE | import-mobile LIB KEY FILE | export-mobile LIB FILE REVISION... | publish-experiment LIB KEY TITLE EXPR EXPECTED [PARENT ...] | reproduce LIB REVISION | plan-exchange SOURCE DEST REVISION... | exchange SOURCE DEST REVISION... | encrypt-backup INPUT OUTPUT | decrypt-backup INPUT OUTPUT | search-vector LIB QUERY | trace LIB REVISION | version | browse LIB OFFSET LIMIT | read-document LIB REVISION | publish-attachment LIB KEY TITLE FILE [PARENT ...] | extract-attachment LIB REVISION FILE | index LIB DB | search-index DB QUERY | verify-quote LIB REVISION QUOTE POLICY | meta-publish LIB KEY TITLE PATCH [PARENT ...] | meta-view LIB HEAD ... | audit LIB | add-large STORE FILE | extract-large STORE ID FILE | pull-library-tls STAGING DEST OBJECTS_ADDR REVISIONS_ADDR SERVER_NAME CA CERT KEY | add STORE FILE | list STORE | sync SOURCE DEST | keygen-protected KEY | keygen KEY | publish LIB KEY TITLE FILE [--parent ID] [--source URL] | inspect LIB ID | heads LIB | search LIB QUERY | sync-history SOURCE DEST | trust POLICY AUTHOR STATUS | assess LIB ID POLICY | verify-wasm FILE EXPECTED | verify-arithmetic EXPR EXPECTED | pull-library STAGING DEST OBJECTS_ADDR REVISIONS_ADDR | serve-tls STORE IP:PORT CA CERT KEY | pull-tls STORE IP:PORT SERVER_NAME CA CERT KEY | serve-public STORE IP:PORT | pull STORE IP:PORT")),
     }
     Ok(())
 }
