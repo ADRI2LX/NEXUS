@@ -7,6 +7,8 @@ import subprocess
 import tempfile
 import time
 import sys
+import struct
+import threading
 
 def main(binary):
     binary=str(pathlib.Path(binary).resolve(strict=True))
@@ -62,6 +64,49 @@ def main(binary):
         selected=run("publish","library","author.key","Child","child.txt","--parent",parent).stdout.strip()
         (root/"private.txt").write_text("Private knowledge not selected")
         private=run("publish","library","author.key","Private","private.txt").stdout.strip()
+        # Real mTLS session deliberately interrupted during the second object.
+        ids=sorted([json.loads(run("inspect","library",rid).stdout)["revision"]["object"] for rid in (parent,selected)])
+        context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(str(root/"server.pem"),str(root/"server.key"))
+        context.load_verify_locations(cafile=str(root/"ca.pem"))
+        context.verify_mode=ssl.CERT_REQUIRED
+        errors=[]
+        def exact(peer,n):
+            result=b""
+            while len(result)<n:
+                chunk=peer.recv(n-len(result))
+                if not chunk:raise EOFError("truncated test request")
+                result+=chunk
+            return result
+        def send_frame(peer,data):
+            peer.sendall(struct.pack(">I",len(data))+data)
+        def receive_frame(peer):
+            n=struct.unpack(">I",exact(peer,4))[0]
+            assert n<=64
+            return exact(peer,n)
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1",0));listener.listen(1);listener.settimeout(10)
+            broken_address=f"127.0.0.1:{listener.getsockname()[1]}"
+            def interrupt():
+                try:
+                    raw,_=listener.accept()
+                    with raw:
+                        raw.settimeout(10)
+                        with context.wrap_socket(raw,server_side=True) as peer:
+                            assert exact(peer,8)==b"NEXLIB01";peer.sendall(b"NEXLIB01")
+                            assert exact(peer,8)==b"NEXUS004";send_frame(peer,json.dumps(ids).encode())
+                            assert receive_frame(peer)==ids[0].encode()
+                            send_frame(peer,(root/"library"/"objects"/ids[0]).read_bytes())
+                            assert receive_frame(peer)==ids[1].encode()
+                            peer.sendall(struct.pack(">I",100)+b"partial")
+                except Exception as e:errors.append(e)
+            worker=threading.Thread(target=interrupt,daemon=True);worker.start()
+            interrupted=run("resume-selection-tls","cache","resumed",broken_address,"localhost","ca.pem","client.pem","client.key",check=False)
+            worker.join(timeout=12)
+            assert not worker.is_alive() and not errors,errors
+            assert interrupted.returncode!=0
+        assert sorted(p.name for p in (root/"cache"/"objects").iterdir())==[ids[0]]
+        assert not list((root/"resumed"/"revisions").iterdir())
         with socket.socket() as sock:
             sock.bind(("127.0.0.1",0));port=sock.getsockname()[1]
         address=f"127.0.0.1:{port}"
@@ -85,6 +130,18 @@ def main(binary):
                 for category in ("objects","revisions"):
                     assert report[category]["downloaded"]==0 and report[category]["downloaded_bytes"]==0
                     assert report[category]["reused"]==2
+                resumed=run("resume-selection-tls","cache","resumed",address,"localhost","ca.pem","client.pem","client.key").stdout
+                report=json.loads(resumed.split("\n",1)[1])
+                assert report["imported"]==2
+                assert report["objects"]["resumed"]==1 and report["objects"]["downloaded"]==1
+                assert report["revisions"]["downloaded"]==2
+                assert run("read-document","resumed",selected).returncode==0
+                assert run("read-document","resumed",private,check=False).returncode!=0
+                assert run("resume-selection-tls","resumed","resumed",address,"localhost","ca.pem","client.pem","client.key",check=False).returncode!=0
+                repeated=run("resume-selection-tls","cache","resumed",address,"localhost","ca.pem","client.pem","client.key").stdout
+                report=json.loads(repeated.split("\n",1)[1])
+                assert report["imported"]==0 and report["objects"]["resumed"]==2 and report["revisions"]["resumed"]==2
+                assert report["objects"]["downloaded_bytes"]==0 and report["revisions"]["downloaded_bytes"]==0
                 assert run("read-document","received",private,check=False).returncode!=0
                 assert run("read-document","received",parent).returncode==0
                 assert run("read-document","received",selected).returncode==0
