@@ -72,7 +72,7 @@ class Session:
         if request.get("action")=="publish":
             if not self.author:raise ValueError("private publishing disabled")
             return self._run({"action":"publish","expected_author":self.author,"publication":request["publication"]},write=True)
-        if request.get("action") not in ("status","browse","read","search","provenance","quote","compare"):raise ValueError("invalid query")
+        if request.get("action") not in ("status","browse","read","search","provenance","quote","compare","compare_field"):raise ValueError("invalid query")
         return self._run(request)
     def attach(self,metadata,data):
         if not self.author:raise ValueError("private publishing disabled")
@@ -182,6 +182,11 @@ def parse(raw,csrf):
         ident=fields["id"]
         if len(ident)!=64 or any(c not in "0123456789abcdef" for c in ident):raise ValueError("id")
         return {"action":action,"id":ident}
+    if action=="compare_field" and set(fields)=={"before","after","label"}:
+        label=fields["label"]
+        if not valid_id(fields["before"]) or not valid_id(fields["after"]) or not label or len(label.encode("utf-8"))>256 or label.strip()!=label or ":" in label or any(ord(c)<32 or 127<=ord(c)<=159 for c in label):
+            raise ValueError("invalid field comparison")
+        return {"action":"compare_field","before":fields["before"],"after":fields["after"],"label":label}
     if action=="compare" and set(fields)=={"before","after"}:
         if not valid_id(fields["before"]) or not valid_id(fields["after"]):raise ValueError("invalid comparison IDs")
         return {"action":"compare","before":fields["before"],"after":fields["after"]}
@@ -298,6 +303,15 @@ def view(session,csrf,request=None,result=None):
             if offset:body+=button(csrf,"browse","Previous page",offset=max(0,offset-20))
             if offset+20<result["total"]:body+=button(csrf,"browse","Next page",offset=offset+20)
         body+='</section>'
+    elif action=="compare_field":
+        verdict={"literal_agreement":"Literal values agree","potential_discrepancy":"Potential discrepancy: literal values differ","inconclusive":"Inconclusive: unique values unavailable"}
+        body+='<section class="panel"><h2>Structured claim review</h2><p>Field: '+esc(result["field"])+'</p><h3>'+esc(verdict[result["verdict"]])+'</h3>'
+        for key,title in (("before","Before"),("after","After")):
+            evidence=result[key]
+            body+='<h3>'+title+'</h3><p>Author: <code>'+esc(evidence["author"])+'</code></p><p>Field status: '+esc(evidence["status"])+' · Matches: '+esc(evidence["occurrences"])+'</p>'
+            if evidence["line"] is not None:body+='<p>Line '+esc(evidence["line"])+'</p><pre>'+esc(evidence["excerpt"])+'</pre>'
+            body+=button(csrf,"read","Read signed source",id=evidence["revision_id"])
+        body+='<div class="notice">Exact field comparison only. Check the entity, date, measurement unit and context before judging a contradiction. Neither value is established as true.</div></section>'
     elif action=="compare":
         body+='<section class="panel"><h2>Authenticated revision comparison</h2><p>Before: '+esc(result["before_title"])+' · After: '+esc(result["after_title"])+'</p>'
         body+=button(csrf,"read","Read before",id=result["before_id"])+button(csrf,"read","Read after",id=result["after_id"])
@@ -312,6 +326,7 @@ def view(session,csrf,request=None,result=None):
                 body+='<p>'+esc(change["kind"])+' · Line '+esc(change["line"])+'</p><pre>'+esc(change["text"])+('</pre><p>Line preview truncated.</p>' if change["truncated"] else '</pre>')
             if diff["omitted_changes"]:body+='<p>'+esc(diff["omitted_changes"])+' additional changes not displayed.</p>'
         else:body+='<p>Metadata-only comparison: '+esc(result["diff_status"])+'. No textual differences assessed.</p>'
+        body+=form(csrf,"compare_field",'<input type="hidden" name="before" value="'+esc(result["before_id"])+'"><input type="hidden" name="after" value="'+esc(result["after_id"])+'"><label>Exact field label (e.g. Participants)<input name="label" maxlength="64" required></label><p>Both documents must contain a unique line in the form Label: value.</p><button>Review structured claim</button>')
         body+='<div class="notice">Content changes and declared sources do not establish factual contradiction or truth.</div></section>'
     elif action=="provenance":
         revision=result["revision"]

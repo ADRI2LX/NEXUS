@@ -262,6 +262,51 @@ fn line_diff(before:&str,after:&str)->Option<LineDiff>{
     }
     Some(result)
 }
+#[derive(Serialize)]
+pub struct FieldEvidence{
+    pub revision_id:String,
+    pub author:String,
+    pub status:&'static str,
+    pub occurrences:usize,
+    pub line:Option<usize>,
+    pub value:Option<String>,
+    pub excerpt:Option<String>,
+}
+#[derive(Serialize)]
+pub struct FieldComparison{
+    pub field:String,
+    pub before:FieldEvidence,
+    pub after:FieldEvidence,
+    pub verdict:&'static str,
+    pub factual_truth_verified:bool,
+    pub semantic_contradiction_assessed:bool,
+}
+/// Compare an explicitly chosen, case-sensitive field label. Only unique,
+/// nonempty "label: value" lines qualify; repeated labels are ambiguous.
+fn field_evidence(id:&str,author:String,body:Option<&str>,label:&str)->FieldEvidence{
+    let mut result=FieldEvidence{revision_id:id.into(),author,status:"not_text",occurrences:0,line:None,value:None,excerpt:None};
+    let Some(body)=body else{return result;};
+    if body.len()>128*1024{result.status="text_limit";return result;}
+    result.status="missing";
+    for (index,line) in body.lines().enumerate(){
+        let Some((key,value))=line.split_once(':') else{continue;};
+        if key.trim()!=label{continue;}
+        result.occurrences+=1;
+        if result.occurrences>1{
+            result.status="ambiguous";result.line=None;result.value=None;result.excerpt=None;
+            continue;
+        }
+        let value=value.trim();
+        if value.is_empty()||line.len()>4096||line.chars().any(|c|c.is_control()&&c!='\t'){
+            result.status="invalid_value";continue;
+        }
+        result.status="unique";
+        result.line=Some(index+1);
+        result.value=Some(value.to_owned());
+        result.excerpt=Some(line.to_owned());
+    }
+    result
+}
 pub struct ReadSession{payload:Zeroizing<Vec<u8>>,report:Report}
 impl ReadSession{
     pub fn open(path:&Path,password:&[u8])->io::Result<Self>{
@@ -380,6 +425,27 @@ impl ReadSession{
             direct_parent:a.revision.parents.iter().any(|p|p==after),
             sources_added,sources_removed,diff,diff_status,factual_contradiction_assessed:false})
     }
+    /// Authenticated structured discrepancy review, not a semantic classifier.
+    pub fn compare_field(&self,before:&str,after:&str,label:&str)->io::Result<FieldComparison>{
+        if !valid_id(before)||!valid_id(after)||label.is_empty()||label.len()>256||label.trim()!=label||
+            label.contains(':')||label.chars().any(char::is_control){
+            return Err(invalid("invalid field comparison request"));
+        }
+        let snapshot=parse(&self.payload)?;
+        let inspect=|id:&str|->io::Result<FieldEvidence>{
+            let r:SignedRevision=serde_json::from_slice(snapshot.revisions.get(id).ok_or_else(||invalid("revision not found"))?).map_err(io::Error::other)?;
+            let bytes=snapshot.objects.get(r.revision.object.as_str()).ok_or_else(||invalid("missing object"))?;
+            let text=if crate::attachments::is_attachment(&r.revision){None}else{std::str::from_utf8(bytes).ok()};
+            Ok(field_evidence(id,crate::identity::fingerprint(&r.author),text,label))
+        };
+        let before=inspect(before)?;let after=inspect(after)?;
+        let verdict=match (&before.value,&after.value){
+            (Some(a),Some(b)) if a==b=>"literal_agreement",
+            (Some(_),Some(_))=>"potential_discrepancy",
+            _=>"inconclusive",
+        };
+        Ok(FieldComparison{field:label.into(),before,after,verdict,factual_truth_verified:false,semantic_contradiction_assessed:false})
+    }
     pub fn search(&self,query:&str,limit:usize)->io::Result<Vec<crate::search::Hit>>{
         if limit==0||limit>100{return Err(invalid("invalid search limit"));}
         let terms=crate::search::query_terms(query)?;
@@ -404,7 +470,7 @@ impl ReadSession{
 
 #[derive(Deserialize)]
 #[serde(tag="action",rename_all="snake_case",deny_unknown_fields)]
-enum PrivateQuery{Status,Browse{offset:usize,limit:usize},Read{id:String},Search{query:String,limit:usize},Provenance{id:String},Quote{id:String,quote:String},Compare{before:String,after:String}}
+enum PrivateQuery{Status,Browse{offset:usize,limit:usize},Read{id:String},Search{query:String,limit:usize},Provenance{id:String},Quote{id:String,quote:String},Compare{before:String,after:String},CompareField{before:String,after:String,label:String}}
 /// Private local subprocess protocol: length-prefixed passphrase, then bounded JSON.
 /// Paths are launcher-configured; document IDs and search queries stay off argv.
 pub fn query_pipe(path:&Path)->io::Result<()>{
@@ -426,6 +492,7 @@ pub fn query_pipe(path:&Path)->io::Result<()>{
         PrivateQuery::Provenance{id}=>serde_json::to_vec(&session.provenance(&id)?),
         PrivateQuery::Quote{id,quote}=>serde_json::to_vec(&session.quote(&id,&quote)?),
         PrivateQuery::Compare{before,after}=>serde_json::to_vec(&session.compare(&before,&after)?),
+        PrivateQuery::CompareField{before,after,label}=>serde_json::to_vec(&session.compare_field(&before,&after,&label)?),
     }.map_err(io::Error::other)?;
     if response.len()>8*1024*1024{return Err(invalid("private response too large"));}
     io::stdout().lock().write_all(&response)
@@ -1431,7 +1498,7 @@ mod private_truth_tests{
             h.append(&SignedRevision::sign(Revision{title:"Evidence".into(),object,parents,sources:vec![]},&key)).unwrap()
         };
         let a=add("Échantillon : 24 élèves.",vec![]);
-        let b=add("Second",vec![a.clone()]);
+        let b=add("Échantillon : 42 élèves.",vec![a.clone()]);
         let c=add("Third",vec![a.clone(),b.clone()]);
         let path=tmp.path().join("private.nxl");
         let password=b"fixture private truth password";
@@ -1455,6 +1522,15 @@ mod private_truth_tests{
         assert!(session.compare(&a,&a).unwrap().same_revision);
         assert!(session.compare(&b,&a).unwrap().direct_parent);
         assert!(session.compare(&a,&"0".repeat(64)).is_err());
+        let field=session.compare_field(&a,&b,"Échantillon").unwrap();
+        assert_eq!(field.verdict,"potential_discrepancy");
+        assert_eq!(field.before.value.as_deref(),Some("24 élèves."));
+        assert_eq!(field.after.value.as_deref(),Some("42 élèves."));
+        assert_eq!(field.before.line,Some(1));
+        assert!(!field.semantic_contradiction_assessed);
+        assert_eq!(session.compare_field(&a,&a,"Échantillon").unwrap().verdict,"literal_agreement");
+        assert_eq!(session.compare_field(&a,&c,"Échantillon").unwrap().verdict,"inconclusive");
+        assert!(session.compare_field(&a,&b,"invalid:label").is_err());
     }
 
     #[test]
@@ -1470,5 +1546,20 @@ mod private_truth_tests{
         let d=line_diff(&"a\n".repeat(300),&"b\n".repeat(300)).unwrap();
         assert_eq!(d.changes.len(),200);assert_eq!(d.omitted_changes,400);
         assert!(line_diff("",&"é".repeat(600)).unwrap().changes[0].truncated);
+    }
+
+    #[test]
+    fn field_evidence_rejects_ambiguity_and_bounds(){
+        let check=|body|field_evidence("id","author".into(),Some(body),"Count");
+        let one=check("Other: 1\n Count : 24\r\n");
+        assert_eq!(one.status,"unique");assert_eq!(one.line,Some(2));assert_eq!(one.value.as_deref(),Some("24"));
+        let duplicate=check("Count: 24\nCount: 24");
+        assert_eq!(duplicate.status,"ambiguous");assert_eq!(duplicate.occurrences,2);assert!(duplicate.value.is_none());
+        assert_eq!(check("count: 24").status,"missing");
+        assert_eq!(check("Count:   ").status,"invalid_value");
+        assert_eq!(check("Count: \0").status,"invalid_value");
+        assert_eq!(check(&format!("Count: {}","a".repeat(4096))).status,"invalid_value");
+        assert_eq!(check(&"a".repeat(128*1024+1)).status,"text_limit");
+        assert_eq!(field_evidence("id","author".into(),None,"Count").status,"not_text");
     }
 }

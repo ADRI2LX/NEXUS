@@ -67,3 +67,10 @@ class PrivateLibraryTest(unittest.TestCase):
         a,b="a"*64,"b"*64
         self.assertEqual(p.parse(("csrf=token&action=compare&before="+a+"&after="+b).encode(),"token"),{"action":"compare","before":a,"after":b})
         with self.assertRaises(ValueError):p.parse(("csrf=token&action=compare&before="+a+"&after=../path").encode(),"token")
+
+    def test_structured_claim_form(self):
+        a,b="a"*64,"b"*64
+        base=("csrf=token&action=compare_field&before="+a+"&after="+b+"&label=").encode()
+        self.assertEqual(p.parse(base+b"Count","token"),{"action":"compare_field","before":a,"after":b,"label":"Count"})
+        for label in (b"",b"Count%3A",b"Count%0A",b"%20Count"):
+            with self.assertRaises(ValueError):p.parse(base+label,"token")

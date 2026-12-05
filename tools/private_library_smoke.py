@@ -42,7 +42,7 @@ def run(binary):
                     status,body,headers=req()
                     assert status==200 and "New signed document" in body and headers["Cache-Control"]=="no-store"
                     csrf=re.search(r'name="csrf" value="([0-9a-f]{64})"',body).group(1)
-                    fields={"csrf":csrf,"action":"publish","title":"Private test","text":"secret fixture <script>proof</script>","parent":"","source":"","confirm":"yes"}
+                    fields={"csrf":csrf,"action":"publish","title":"Private test","text":"Evidence: secret fixture <script>proof</script>","parent":"","source":"","confirm":"yes"}
                     before=vault.read_bytes()
                     assert req(fields,site="https://evil.invalid")[0]==403
                     assert req(dict(fields,csrf="bad"))[0]==403
@@ -90,7 +90,7 @@ def run(binary):
                     status,body,_=req({"csrf":csrf,"action":"quote","id":ident,"quote":"nonexistent quote"})
                     assert status==200 and "Exact quotation not found" in body
                     assert req({"csrf":csrf,"action":"quote","id":attachment,"quote":"binary"})[0]==400
-                    status,body,_=req(dict(fields,text="revised <script>text</script>",parent=ident,source="source two"))
+                    status,body,_=req(dict(fields,text="Evidence: revised <script>text</script>",parent=ident,source="source two"))
                     assert status==200 and "Signed revision published" in body
                     child=re.search(r'name="id" value="([0-9a-f]{64})"',body).group(1)
                     updated=vault.read_bytes()
@@ -100,10 +100,17 @@ def run(binary):
                     status,body,_=req({"csrf":csrf,"action":"compare","before":ident,"after":attachment})
                     assert status==200 and "attachment_metadata_only" in body
                     assert req({"csrf":csrf,"action":"compare","before":ident,"after":"0"*64})[0]==400
+                    status,body,_=req({"csrf":csrf,"action":"compare_field","before":ident,"after":child,"label":"Evidence"})
+                    assert status==200 and "Potential discrepancy" in body and "Line 1" in body and "&lt;script&gt;" in body and "<script>" not in body
+                    status,body,_=req({"csrf":csrf,"action":"compare_field","before":ident,"after":ident,"label":"Evidence"})
+                    assert status==200 and "Literal values agree" in body
+                    status,body,_=req({"csrf":csrf,"action":"compare_field","before":ident,"after":attachment,"label":"Evidence"})
+                    assert status==200 and "Inconclusive" in body and "not_text" in body
                     assert vault.read_bytes()==updated
                     assert req({"csrf":csrf,"action":"lock"})[0]==200
                     assert req({"csrf":csrf,"action":"provenance","id":attachment})[0]==423
                     assert req({"csrf":csrf,"action":"compare","before":ident,"after":child})[0]==423
+                    assert req({"csrf":csrf,"action":"compare_field","before":ident,"after":child,"label":"Evidence"})[0]==423
                     assert session.is_locked and not session._password and not session._key_password
                     assert req(fields)[0]==423 and vault.read_bytes()==updated
                     assert req(path="/private-library?query=secret")[0]==400
