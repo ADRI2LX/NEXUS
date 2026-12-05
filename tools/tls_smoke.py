@@ -316,6 +316,21 @@ def main(binary):
                     if expected:assert json.loads(r.stdout)["receipt_sent"]
                 finally:
                     if server.poll() is None:server.kill();server.wait()
+        import pair_devices
+        address=fresh_address()
+        pair=pair_devices.make_pair(binary,address,root/"generated-pair",2)
+        with subprocess.Popen([binary,"serve-confirmed-bundle","selected-batch.json","generated-pair/sender.json",pair["client_pin"]],cwd=root,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True) as server:
+            try:
+                assert server.stderr.readline().strip()=="Ready for one approved connection"
+                run("receive-confirmed-bundle","generated-pair/receiver.json",pair["server_pin"],"generated-received.json")
+                stdout,_=server.communicate(timeout=15)
+                assert server.returncode==0 and json.loads(stdout)["receiver_save_reported"]
+            finally:
+                if server.poll() is None:server.kill();server.wait()
+        assert set(p.name for p in (root/"generated-pair").iterdir())=={"sender.json","receiver.json","fingerprints.json"}
+        try:pair_devices.make_pair(binary,address,root/"generated-pair",2)
+        except FileExistsError:pass
+        else:raise AssertionError("pair overwrite")
         transfer("direct-wrong-server","0"*64,client_pin,expected=False)
         transfer("direct-wrong-client",pin,"0"*64,expected=False)
         transfer("direct-wrong-name",pin,client_pin,"wrong.invalid",False)

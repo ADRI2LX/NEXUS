@@ -379,3 +379,6 @@ Android/iOS expose explicit encrypted author identity creation, local signed doc
 
 ## v0.94: authenticated transfer receipt
 New NEXBND02 receive mode sends a TLS-authenticated receipt bound to the exact batch BLAKE3 hash only after the receiving save callback succeeds. The sender reports a peer's acknowledgment, not independent proof of storage or factual truth. Missing receipt is distinct from failed import; no automatic resend. Updated servers still accept legacy NEXBND01 clients without receipts; updated mobile receivers require a v0.94 server. CLI serve-confirmed-bundle FILE PROFILE CLIENT_PIN and receive-confirmed-bundle PROFILE SERVER_PIN OUT exercise the new path; desktop receipt confirms file saving, not import into history. Linux integration checks successful save and refusal of an existing output. Versions aligned to 0.94.0.
+
+## v0.95: simplified private pairing
+Offline PC helper tools/pair_devices.py creates distinct short-lived server and client profiles with a dedicated CA, IP SAN and separate public fingerprints, without overwriting existing profiles. The generated private keys must be distributed privately. Real loopback TLS test uses the generated profiles and a confirmed save. No embedded certificate generation or QR scanner yet. See docs/mobile-exchange.md.
