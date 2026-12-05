@@ -280,6 +280,7 @@ pub struct FieldComparison{
     pub context:Option<ContextEvidence>,
     pub measurement:Option<MeasurementComparison>,
     pub temporal:Option<TemporalComparison>,
+    pub uncertainty:Option<UncertaintyComparison>,
     pub verdict:&'static str,
     pub factual_truth_verified:bool,
     pub semantic_contradiction_assessed:bool,
@@ -352,6 +353,49 @@ fn compare_measurements(before:&FieldEvidence,after:&FieldEvidence)->Option<Meas
     Some(MeasurementComparison{status,before_dimension:a.dimension,after_dimension:b.dimension,
         before_normalized:display_measurement(a.scaled),after_normalized:display_measurement(b.scaled),
         before_unit:a.unit,after_unit:b.unit})
+}
+/// Explicit symmetric margins only. No confidence level, standard deviation,
+/// independence or statistical significance is inferred from interval overlap.
+struct UncertainMeasurement{center:Measurement,radius:i128}
+#[derive(Serialize)]
+pub struct UncertaintyComparison{
+    pub status:&'static str,
+    pub before_dimension:&'static str,pub after_dimension:&'static str,
+    pub before_unit:&'static str,pub after_unit:&'static str,
+    pub before_low:String,pub before_high:String,
+    pub after_low:String,pub after_high:String,
+}
+fn uncertain_measurement(value:&str)->Option<UncertainMeasurement>{
+    if value.len()>180{return None;}
+    let (left,right)=value.split_once('±').or_else(||value.split_once("+/-"))?;
+    let left=left.trim();let right=right.trim();
+    // Accepted forms: 24 ± 2, 24 ± 2 m, 24 m ± 2 m.
+    // Only a trailing explicit unit may be shared with a unitless center.
+    let radius=measurement(right)?;
+    if radius.scaled<0{return None;}
+    let mut center=measurement(left)?;
+    if center.dimension=="number"&&radius.dimension!="number"{
+        let unit=right.split_whitespace().nth(1)?;
+        center=measurement(&format!("{left} {unit}"))?;
+    }
+    if center.dimension!=radius.dimension{return None;}
+    Some(UncertainMeasurement{center,radius:radius.scaled})
+}
+fn compare_uncertainty(before:&FieldEvidence,after:&FieldEvidence)->Option<UncertaintyComparison>{
+    let a=uncertain_measurement(before.value.as_deref()?)?;
+    let b=uncertain_measurement(after.value.as_deref()?)?;
+    let al=a.center.scaled.checked_sub(a.radius)?;
+    let ah=a.center.scaled.checked_add(a.radius)?;
+    let bl=b.center.scaled.checked_sub(b.radius)?;
+    let bh=b.center.scaled.checked_add(b.radius)?;
+    let status=if a.center.dimension!=b.center.dimension{"uncertainty_incompatible"}
+        else if al==bl&&ah==bh{"uncertainty_equal"}
+        else if ah<bl||bh<al{"uncertainty_disjoint"}
+        else{"uncertainty_overlap"};
+    Some(UncertaintyComparison{status,before_dimension:a.center.dimension,after_dimension:b.center.dimension,
+        before_unit:a.center.unit,after_unit:b.center.unit,
+        before_low:display_measurement(al),before_high:display_measurement(ah),
+        after_low:display_measurement(bl),after_high:display_measurement(bh)})
 }
 /// Gregorian calendar days, encoded as YYYYMMDD for exact ordering.
 /// Closed intervals are inclusive at both endpoints.
@@ -612,7 +656,11 @@ impl ReadSession{
             compare_temporal(&before,&after)
         }else{None};
         if let Some(result)=&temporal{verdict=result.status;}
-        Ok(FieldComparison{field:label.into(),before,after,context,measurement,temporal,verdict,factual_truth_verified:false,semantic_contradiction_assessed:false})
+        let uncertainty=if matches!(verdict,"literal_agreement"|"potential_discrepancy"){
+            compare_uncertainty(&before,&after)
+        }else{None};
+        if let Some(result)=&uncertainty{verdict=result.status;}
+        Ok(FieldComparison{field:label.into(),before,after,context,measurement,temporal,uncertainty,verdict,factual_truth_verified:false,semantic_contradiction_assessed:false})
     }
     pub fn search(&self,query:&str,limit:usize)->io::Result<Vec<crate::search::Hit>>{
         if limit==0||limit>100{return Err(invalid("invalid search limit"));}
@@ -1668,8 +1716,8 @@ mod private_truth_tests{
         let a=add("Échantillon : 24 élèves.",vec![]);
         let b=add("Échantillon : 42 élèves.",vec![a.clone()]);
         let c=add("Third",vec![a.clone(),b.clone()]);
-        let scoped_a=add("Count: 24\nStudy: cohort A\nDistance: 1 km\nDate: 2026-01-01",vec![]);
-        let scoped_b=add("Count: 42\nStudy: cohort A\nDistance: 1000 m\nDate: 2026-01-01/2026-01-01",vec![scoped_a.clone()]);
+        let scoped_a=add("Count: 24\nStudy: cohort A\nDistance: 1 km\nDate: 2026-01-01\nMass: 1 ± 0.1 kg",vec![]);
+        let scoped_b=add("Count: 42\nStudy: cohort A\nDistance: 1000 m\nDate: 2026-01-01/2026-01-01\nMass: 1050 +/- 50 g",vec![scoped_a.clone()]);
         let scoped_c=add("Count: 42\nStudy: cohort B\nDistance: 1000 m\nDate: 2026-01-02",vec![scoped_a.clone()]);
         let path=tmp.path().join("private.nxl");
         let password=b"fixture private truth password";
@@ -1723,6 +1771,12 @@ mod private_truth_tests{
         assert_eq!(session.compare_field_scoped(&scoped_a,&scoped_c,"Count",Some("Date")).unwrap().verdict,"context_mismatch");
         assert_eq!(session.compare_field(&scoped_a,&scoped_c,"Date").unwrap().verdict,"temporal_disjoint");
         assert!(session.compare_field_scoped(&scoped_a,&scoped_c,"Date",Some("Study")).unwrap().temporal.is_none());
+        let uncertain=session.compare_field_scoped(&scoped_a,&scoped_b,"Mass",Some("Study")).unwrap();
+        assert_eq!(uncertain.verdict,"uncertainty_overlap");
+        let intervals=uncertain.uncertainty.unwrap();
+        assert_eq!(intervals.before_low,"900");assert_eq!(intervals.after_high,"1100");
+        let gated=session.compare_field_scoped(&scoped_a,&scoped_b,"Mass",Some("Missing")).unwrap();
+        assert_eq!(gated.verdict,"context_unavailable");assert!(gated.uncertainty.is_none());
     }
 
     #[test]
@@ -1791,5 +1845,25 @@ mod private_truth_tests{
         assert_eq!(compare_ranges(a,date_range("2026-01-11").unwrap()).status,"temporal_disjoint");
         assert_eq!(compare_ranges(a,date_range("2026-01-01/2026-01-10").unwrap()).status,"temporal_agreement");
         assert_eq!(compare_ranges(date_range("2026-01-01").unwrap(),date_range("2026-01-01/2026-01-01").unwrap()).status,"temporal_agreement");
+    }
+
+    #[test]
+    fn symmetric_uncertainty_exact_intervals(){
+        fn review(a:&str,b:&str)->UncertaintyComparison{
+            let before=field_evidence("a","author".into(),Some(&format!("Q: {a}")),"Q");
+            let after=field_evidence("b","author".into(),Some(&format!("Q: {b}")),"Q");
+            compare_uncertainty(&before,&after).unwrap()
+        }
+        let equal=review("1 ± 0.1 kg","1000 g +/- 100 g");
+        assert_eq!(equal.status,"uncertainty_equal");
+        assert_eq!((equal.before_low.as_str(),equal.before_high.as_str()),("900","1100"));
+        assert_eq!(review("10 ± 2 m","13 ± 1 m").status,"uncertainty_overlap");
+        assert_eq!(review("10 ± 2 m","14 ± 1 m").status,"uncertainty_disjoint");
+        assert_eq!(review("10 ± 2 m","10 ± 2 s").status,"uncertainty_incompatible");
+        assert_eq!(review("-1 ± 0.5","-1 ± 0.5").before_low,"-1.5");
+        assert_eq!(review("1 ± 0 m","1 ± 0 m").status,"uncertainty_equal");
+        for value in ["1 ± -2 m","1 m ± 2","1 m ± 2 g","1 ± 2 ± 3","1 ± 5 %","1 ± NaN","1 ± 2 m/s","1 m","1 ±","± 1"]{
+            assert!(uncertain_measurement(value).is_none(),"{value}");
+        }
     }
 }
