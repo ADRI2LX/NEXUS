@@ -71,6 +71,7 @@ pub fn serve_selection(listener:TcpListener,source:&crate::history::History,head
 #[derive(serde::Serialize)]
 pub struct SelectionReport{
     pub imported:usize,
+    pub attempts:usize,
     pub objects:crate::network::TransferStats,
     pub revisions:crate::network::TransferStats,
 }
@@ -83,6 +84,10 @@ pub fn pull_selection(addr:SocketAddr,name:&str,dest:&crate::history::History,ca
 }
 /// Cache is caller-owned and must be private, dedicated to a single selection, and quiescent.
 pub fn pull_selection_cached(addr:SocketAddr,name:&str,dest:&crate::history::History,stage:&crate::history::History,ca:&Path,cert:&Path,private_key:&Path)->io::Result<SelectionReport>{
+    pull_selection_retry(addr,name,dest,stage,ca,cert,private_key,1)
+}
+/// Retry only transient transport failures, with a bounded exponential delay.
+pub fn pull_selection_retry(addr:SocketAddr,name:&str,dest:&crate::history::History,stage:&crate::history::History,ca:&Path,cert:&Path,private_key:&Path,max_attempts:usize)->io::Result<SelectionReport>{
     use std::io::{Read,Write};
     for p in [&stage.objects,&stage.revisions,&dest.objects,&dest.revisions]{
         std::fs::create_dir_all(p)?;
@@ -92,15 +97,83 @@ pub fn pull_selection_cached(addr:SocketAddr,name:&str,dest:&crate::history::His
     for i in 0..paths.len(){for j in i+1..paths.len(){if paths[i].starts_with(&paths[j])||paths[j].starts_with(&paths[i]){return Err(crate::invalid("overlapping cache or library stores"));}}}
     let config=Arc::new(ClientConfig::builder().with_root_certificates(roots(ca)?).with_client_auth_cert(certs(cert)?,key(private_key)?).map_err(error)?);
     let name=ServerName::try_from(name.to_owned()).map_err(error)?;
-    let socket=TcpStream::connect_timeout(&addr,Duration::from_secs(10))?;configure(&socket)?;
-    let conn=ClientConnection::new(config,name).map_err(error)?;
-    let mut stream=StreamOwned::new(conn,socket);
-    stream.write_all(LIBRARY_MAGIC)?;stream.flush()?;
-    let mut magic=[0;8];stream.read_exact(&mut magic)?;
-    if &magic!=LIBRARY_MAGIC{return Err(crate::invalid("unknown library protocol"));}
-    let objects=crate::network::pull_reusing(&mut stream,&stage.objects,&dest.objects)?;
-    let revisions=crate::network::pull_reusing(&mut stream,&stage.revisions,&dest.revisions)?;
+    let ((objects,revisions),attempts)=retry(max_attempts,||{
+        let socket=TcpStream::connect_timeout(&addr,Duration::from_secs(10)).map_err(transport_error)?;configure(&socket).map_err(transport_error)?;
+        let conn=ClientConnection::new(config.clone(),name.clone()).map_err(error)?;
+        let mut stream=Transport(StreamOwned::new(conn,socket));
+        stream.write_all(LIBRARY_MAGIC)?;stream.flush()?;
+        let mut magic=[0;8];stream.read_exact(&mut magic)?;
+        if &magic!=LIBRARY_MAGIC{return Err(crate::invalid("unknown library protocol"));}
+        let objects=crate::network::pull_reusing(&mut stream,&stage.objects,&dest.objects)?;
+        let revisions=crate::network::pull_reusing(&mut stream,&stage.revisions,&dest.revisions)?;
+        Ok((objects,revisions))
+    },std::thread::sleep)?;
     let audit=crate::audit::inspect(stage)?;
     if !audit.issues.is_empty()||audit.orphan_objects!=0||audit.revisions==0{return Err(crate::invalid("received library failed audit"));}
-    Ok(SelectionReport{imported:dest.import(stage)?,objects,revisions})
+    Ok(SelectionReport{imported:dest.import(stage)?,attempts,objects,revisions})
+}
+
+// Explicitly tag transport failures so disk errors never trigger automatic retries.
+#[derive(Debug)]
+struct Transient(io::Error);
+impl std::fmt::Display for Transient{
+    fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result{write!(f,"{}",self.0)}
+}
+impl std::error::Error for Transient{}
+fn transport_error(e:io::Error)->io::Error{
+    use io::ErrorKind::*;
+    if matches!(e.kind(),ConnectionRefused|ConnectionReset|ConnectionAborted|BrokenPipe|NotConnected|TimedOut|WouldBlock|UnexpectedEof){
+        io::Error::new(e.kind(),Transient(e))
+    }else{e}
+}
+struct Transport<S>(S);
+impl<S:io::Read> io::Read for Transport<S>{
+    fn read(&mut self,b:&mut [u8])->io::Result<usize>{
+        if b.is_empty(){return Ok(0);}
+        match self.0.read(b){
+            Ok(0)=>Err(transport_error(io::Error::new(io::ErrorKind::UnexpectedEof,"peer closed connection"))),
+            Ok(n)=>Ok(n),Err(e)=>Err(transport_error(e))
+        }
+    }
+}
+impl<S:io::Write> io::Write for Transport<S>{
+    fn write(&mut self,b:&[u8])->io::Result<usize>{self.0.write(b).map_err(transport_error)}
+    fn flush(&mut self)->io::Result<()>{self.0.flush().map_err(transport_error)}
+}
+fn retry<T>(max:usize,mut action:impl FnMut()->io::Result<T>,mut sleep:impl FnMut(Duration))->io::Result<(T,usize)>{
+    if !(1..=5).contains(&max){return Err(crate::invalid("attempt count must be 1–5"));}
+    for attempt in 1..=max{
+        match action(){
+            Ok(v)=>return Ok((v,attempt)),
+            Err(e) if attempt<max && e.get_ref().and_then(|x|x.downcast_ref::<Transient>()).is_some()=>{
+                let delay=Duration::from_secs(1u64<<(attempt-1));
+                eprintln!("Transfer interrupted; retry {}/{} in {} s",attempt+1,max,delay.as_secs());
+                sleep(delay);
+            },
+            Err(e)=>return Err(e),
+        }
+    }
+    unreachable!()
+}
+#[cfg(test)]
+mod retry_tests{
+    use super::*;
+    #[test]
+    fn bounded_retry_and_fail_closed(){
+        let mut calls=0;let mut delays=vec![];
+        let result=retry(3,||{
+            calls+=1;
+            if calls<3{Err(transport_error(io::Error::from(io::ErrorKind::ConnectionReset)))}else{Ok(42)}
+        },|d|delays.push(d.as_secs())).unwrap();
+        assert_eq!(result,(42,3));assert_eq!(delays,vec![1,2]);
+        for kind in [io::ErrorKind::InvalidData,io::ErrorKind::PermissionDenied,io::ErrorKind::UnexpectedEof]{
+            let mut calls=0;
+            assert!(retry::<()>(5,||{calls+=1;Err(io::Error::from(kind))},|_|panic!("unexpected retry")).is_err());
+            assert_eq!(calls,1);
+        }
+        let mut calls=0;
+        assert!(retry::<()>(2,||{calls+=1;Err(transport_error(io::Error::from(io::ErrorKind::TimedOut)))},|_|{}).is_err());
+        assert_eq!(calls,2);
+        assert!(retry(6,||Ok(1),|_|{}).is_err());
+    }
 }
