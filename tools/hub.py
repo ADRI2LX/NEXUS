@@ -11,6 +11,7 @@ import workspace
 import assistant
 import translate
 import registry
+import classifier
 import api
 import publishing
 import secrets
@@ -238,7 +239,11 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
                     content=workspace.compose(csrf,ide.read(draft) if draft and ide is not None else None)
                     title="Publish"
                 elif route=="/models":
-                    content=workspace.models(registry.inventory(registry_root),registry.active(registry_root))
+                    query=api.one(params,"classify","");classification=None
+                    if query.strip():
+                        try:classification=classifier.classify(registry_root,query)
+                        except (OSError,ValueError,KeyError,TypeError):classification={"message":"No approved classifier available or input rejected."}
+                    content=workspace.models(registry.inventory(registry_root),registry.active(registry_root),classification)
                     title="AI models"
                 elif route=="/network":
                     content=workspace.network()

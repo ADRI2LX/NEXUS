@@ -77,9 +77,12 @@ def translation_view(fields,result,error):
         body+='<div class="panel"><h2>Translation</h2><p>'+esc(result["translation"] if result["translation"] is not None else "Phrase unavailable in the local dictionary.")+'</p><small>Mode: '+esc(result["mode"])+' · not independently verified</small></div>'
     return body
 
-def models(rows,active):
+def models(rows,active,classification=None):
     body='<h1 class="ai-heading">AI model registry</h1><p class="muted">Locally registered classifier candidates and evaluation reports.</p><div class="notice">Evaluation metrics are supplied by local training reports and are not independently attested. Activation is performed explicitly through the CLI.</div>'
     body+='<div class="grid">'+stat("Candidates",len(rows),"Registered models")+stat("Active",1 if active else 0,"Local selection")+'</div>'
+    body+='<div class="panel"><h2>Knowledge classification</h2><p class="muted">Requires an explicitly approved classifier and a separate held-out evaluation. Suggestions never alter the library.</p><form class="fields" action="/models"><label>Text<textarea name="classify" maxlength="4000" rows="4" required></textarea></label><button>Suggest a label</button></form></div>'
+    if classification is not None:
+        body+='<div class="panel"><h3>Label suggestion</h3><p>'+esc(classification.get("label") or classification.get("message") or "Insufficient vocabulary")+'</p><small>Unverified · no publication performed</small></div>'
     if not rows:return body+'<div class="panel"><p>No registered models.</p><code>python tools/registry.py --root models register neural.json</code></div>'
     for item in rows:
         e=item["evaluation"]
