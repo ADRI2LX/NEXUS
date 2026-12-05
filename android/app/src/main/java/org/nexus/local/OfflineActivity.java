@@ -28,6 +28,7 @@ import java.nio.charset.StandardCharsets;
 
 public final class OfflineActivity extends Activity {
     private DraftStore store;
+    private boolean deviceRecoveryBusy;
     private LinearLayout root,results;
     private EditText query;
     private String pendingExport;
@@ -142,6 +143,32 @@ public final class OfflineActivity extends Activity {
             .setPositiveButton(tr("Continue","Continuer"),(d,w)->{
                 Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE);
                 i.putExtra(Intent.EXTRA_TITLE,"nexus-drafts.json");startActivityForResult(i,BACKUP);
+            }).show();
+    }
+    private void deviceDraftRecovery(boolean restore){
+        new AlertDialog.Builder(this)
+            .setTitle(restore?tr("Restore device recovery copy","Restaurer la copie locale"):tr("Create device recovery copy","Créer une copie locale"))
+            .setMessage(restore?tr("Restore missing drafts from the encrypted device copy. Existing drafts are not overwritten.","Restaure les brouillons manquants depuis la copie chiffrée de cet appareil. Aucun brouillon existant ne sera écrasé."):
+                tr("Replace the previous device recovery copy with all saved drafts (4 MiB limit). The key stays in Android Keystore. This copy cannot survive app removal or key loss; keep a separate portable backup. Active drafts are not encrypted.","Remplace la copie locale précédente par les brouillons enregistrés (4 Mio maximum). La clé reste dans Android Keystore. La désinstallation ou la perte de la clé rend cette copie inutilisable ; gardez une sauvegarde portable séparée. Les brouillons actifs ne sont pas chiffrés."))
+            .setNegativeButton(tr("Cancel","Annuler"),null)
+            .setPositiveButton(tr("Continue","Continuer"),(dialog,which)->{
+                if(deviceRecoveryBusy)return;
+                deviceRecoveryBusy=true;
+                new Thread(()->{
+                    try(DraftStore local=new DraftStore(getApplicationContext())){
+                        DeviceDraftVault vault=new DeviceDraftVault(getApplicationContext());
+                        int count=restore?local.restore(vault.restore()):vault.save(local.backup());
+                        runOnUiThread(()->{
+                            deviceRecoveryBusy=false;
+                            if(isDestroyed()||isFinishing())return;
+                            if(restore&&!editing)home();
+                            Toast.makeText(this,count+(restore?tr(" drafts restored"," brouillons restaurés"):tr(" drafts protected in device copy"," brouillons protégés dans la copie locale")),Toast.LENGTH_LONG).show();
+                        });
+                    }catch(Exception e){runOnUiThread(()->{
+                        deviceRecoveryBusy=false;
+                        if(!isDestroyed()&&!isFinishing())Toast.makeText(this,tr("Device recovery failed: key unavailable, damaged copy or size limit","Récupération locale échouée : clé indisponible, copie endommagée ou limite dépassée"),Toast.LENGTH_LONG).show();
+                    });}
+                },"nexus-device-recovery").start();
             }).show();
     }
     private void backupResult(Intent data){
@@ -568,6 +595,8 @@ public final class OfflineActivity extends Activity {
         button(root,tr("Application updates","Mises à jour"),this::updateDialog);
         label(root,tr("Library care","Gestion de la bibliothèque"),18,INK,true);
         button(root,tr("Back up documents","Sauvegarder les documents"),this::backupPicker);
+        button(root,tr("Encrypted device recovery copy","Copie locale chiffrée"),()->deviceDraftRecovery(false));
+        button(root,tr("Restore device recovery copy","Restaurer la copie locale"),()->deviceDraftRecovery(true));
         button(root,tr("Restore a backup","Restaurer une sauvegarde"),()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),RESTORE));
         navigation();
     }
