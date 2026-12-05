@@ -1,0 +1,12 @@
+{"id":"validation-arithmetic-1","lang":"fr","task":"arithmetic","args":[32,3,18]}
+{"id":"validation-arithmetic-2","lang":"en","task":"arithmetic","args":[35,4,21]}
+{"id":"validation-equation-1","lang":"fr","task":"equation","args":[4,19,81]}
+{"id":"validation-equation-2","lang":"en","task":"equation","args":[5,22,87]}
+{"id":"validation-percentage-1","lang":"fr","task":"percentage","args":[180,15]}
+{"id":"validation-percentage-2","lang":"en","task":"percentage","args":[195,18]}
+{"id":"validation-conversion-1","lang":"fr","task":"conversion","args":[38,6]}
+{"id":"validation-conversion-2","lang":"en","task":"conversion","args":[41,7]}
+{"id":"validation-speed-1","lang":"fr","task":"speed","args":[121,7]}
+{"id":"validation-speed-2","lang":"en","task":"speed","args":[130,8]}
+{"id":"validation-density-1","lang":"fr","task":"density","args":[171,8]}
+{"id":"validation-density-2","lang":"en","task":"density","args":[183,9]}

@@ -25,7 +25,7 @@ def load(path):
         keys.add(key)
     return rows,keys,hashlib.sha256(data).hexdigest()
 
-def run(data,out,epochs,device,resume=None,phase2=False,phase3=False,phase4=False,phase5=False,reference_only=False,phase6=False,phase7=False,phase8=False):
+def run(data,out,epochs,device,resume=None,phase2=False,phase3=False,phase4=False,phase5=False,reference_only=False,phase6=False,phase7=False,phase8=False,phase9=False):
     import torch
     import transformers
     import peft
@@ -35,18 +35,19 @@ def run(data,out,epochs,device,resume=None,phase2=False,phase3=False,phase4=Fals
     if device=="cuda" and not torch.cuda.is_available():raise RuntimeError("CUDA unavailable")
     out=Path(out)
     out.mkdir(parents=True,exist_ok=False)
-    if sum((phase2,phase3,phase4,phase5,phase6,phase7,phase8))>1:raise ValueError("choose one phase")
-    phase=8 if phase8 else 7 if phase7 else 6 if phase6 else 5 if phase5 else 4 if phase4 else 3 if phase3 else 2 if phase2 else 1
+    if sum((phase2,phase3,phase4,phase5,phase6,phase7,phase8,phase9))>1:raise ValueError("choose one phase")
+    phase=9 if phase9 else 8 if phase8 else 7 if phase7 else 6 if phase6 else 5 if phase5 else 4 if phase4 else 3 if phase3 else 2 if phase2 else 1
     if reference_only and (phase not in (5,8) or resume is None):raise ValueError("reference requires verified preceding adapter")
     if 1<phase<5 and resume is None:raise ValueError("verified predecessor adapter required")
     if phase5 and not reference_only and resume is not None:raise ValueError("adapters cannot transfer between model sizes")
     if (phase6 or phase7) and resume is None:raise ValueError("verified 1.5B predecessor required")
     if phase8 and not reference_only and resume is not None:raise ValueError("different base architectures require separate adapters")
-    smol=phase8 and not reference_only
-    large=phase6 or phase7 or phase8 or (phase5 and not reference_only)
+    if phase9 and resume is None:raise ValueError('phase9 requires verified 3B predecessor')
+    smol=phase9 or (phase8 and not reference_only)
+    large=phase6 or phase7 or phase8 or phase9 or (phase5 and not reference_only)
     model_name="HuggingFaceTB/SmolLM3-3B" if smol else "Qwen/Qwen2.5-1.5B-Instruct" if large else BASE
     revision="c1f9e2cb15ec2191fafba9892e1db8bf986f3104" if smol else "989aa7980e4cf806f80c7fef2b1adb7bc71aa306" if large else REVISION
-    data_phase=7 if phase8 else phase if phase>=6 else min(phase,4)
+    data_phase=7 if phase8 or phase9 else phase if phase>=6 else min(phase,4)
     split=(f"phase{data_phase}-train",f"phase{data_phase}-validation","heldout") if phase>1 else ("train","validation","heldout")
     loaded=[load(Path(data)/(s+".jsonl")) for s in split]
     import llm_benchmark
@@ -55,11 +56,20 @@ def run(data,out,epochs,device,resume=None,phase2=False,phase3=False,phase4=Fals
         excluded=set.union(*(entry[1] for entry in loaded),load(Path(data)/"validation.jsonl")[1])
         for prior in range(2,phase):
             validation_path=Path(data)/f"phase{prior}-validation.jsonl"
-            if prior!=5:excluded.update(load(validation_path)[1])
+            if prior not in (5,8):excluded.update(load(validation_path)[1])
             old=llm_benchmark.load(Path(data)/f"phase{prior}-benchmark.jsonl",excluded)
             regressions[f"phase{prior}"]=old
             excluded.update(llm_benchmark.normalized(c["question"]) for c in old[0])
-        bench=llm_benchmark.load(Path(data)/f"phase{phase}-benchmark.jsonl",excluded)
+        if not phase9:bench=llm_benchmark.load(Path(data)/f"phase{phase}-benchmark.jsonl",excluded)
+    science={}
+    if phase9:
+        import llm_science
+        task_keys=set()
+        for name in ("train","validation","heldout"):
+            science[name]=llm_science.load(Path(data)/f"science-{name}.jsonl",excluded,task_keys)
+        doc_counts=[len(entry[0]) for entry in loaded]
+        loaded[0][0].extend(llm_science.training_rows(science["train"][0]))
+        loaded[1][0].extend(llm_science.training_rows(science["validation"][0]))
     if any(loaded[i][1]&loaded[j][1] for i,j in ((0,1),(0,2),(1,2))):raise ValueError("overlap between splits")
     random.seed(42);torch.manual_seed(42)
     torch.set_num_threads(2)
@@ -69,8 +79,8 @@ def run(data,out,epochs,device,resume=None,phase2=False,phase3=False,phase4=Fals
     base.config.use_cache=False
     if resume is not None:
         resume=Path(resume)
-        expected={"adapter_config.json":"f505ad5cda39a6ec9044885d6d5e64f34e99124d83a89f689caa67cd140df36d" if phase8 else "1c1952a512648c534dbf2149f15007792c3635770aa93c8f6bfdd26894870bf3" if phase6 or phase7 else "5900c8c466c53d722dcec6510e6cfb988f5441e3b732ccb13846439a42daa743" if phase4 or phase5 else "95e8da28e7149e15fe956f9a0a26fe6a7255522a7c9a90273af3df10c2e299fd",
-                  "adapter_model.safetensors":"953f434dfc26553c8aa9cdb00abc5e4edf3ebf2308ddd1d6ec23ceb91a54d7b6" if phase8 else "3b02f91bb4f110284195437e49fa56c5169aa4546e5492cf607c7bd04d952021" if phase7 else "9e1ff9f7f95cb06f235d08021a0a94a4c627da06c8d294274863fd405abe2310" if phase6 else "50a57bc272079b3f9e77e09ef38d61551a7236d079401b11fa72e350b724a0f6" if phase5 else "6c2d2b9f429f1b56d89b07162478b7c42c5eb529518ba9c3645306449df99f90" if phase4 else "68d7cf54098f95ef67353a4bf0190167a2aba45105627317ab1dcab23888a68c" if phase3 else "5044dbe517f391ec8b508927cfdc80f1d330caa90c2b42a99aed3215cf3cac10"}
+        expected={"adapter_config.json":"4434f6e0a8a7447c255f7ac979cbb0cad47b7af8093e54b03782323840e45939" if phase9 else "f505ad5cda39a6ec9044885d6d5e64f34e99124d83a89f689caa67cd140df36d" if phase8 else "1c1952a512648c534dbf2149f15007792c3635770aa93c8f6bfdd26894870bf3" if phase6 or phase7 else "5900c8c466c53d722dcec6510e6cfb988f5441e3b732ccb13846439a42daa743" if phase4 or phase5 else "95e8da28e7149e15fe956f9a0a26fe6a7255522a7c9a90273af3df10c2e299fd",
+                  "adapter_model.safetensors":"635040a8d9ef023c9e223d1ca933a49879731e47b814943054b2133483b97274" if phase9 else "953f434dfc26553c8aa9cdb00abc5e4edf3ebf2308ddd1d6ec23ceb91a54d7b6" if phase8 else "3b02f91bb4f110284195437e49fa56c5169aa4546e5492cf607c7bd04d952021" if phase7 else "9e1ff9f7f95cb06f235d08021a0a94a4c627da06c8d294274863fd405abe2310" if phase6 else "50a57bc272079b3f9e77e09ef38d61551a7236d079401b11fa72e350b724a0f6" if phase5 else "6c2d2b9f429f1b56d89b07162478b7c42c5eb529518ba9c3645306449df99f90" if phase4 else "68d7cf54098f95ef67353a4bf0190167a2aba45105627317ab1dcab23888a68c" if phase3 else "5044dbe517f391ec8b508927cfdc80f1d330caa90c2b42a99aed3215cf3cac10"}
         for name,digest in expected.items():
             path=resume/name
             if not path.is_file() or path.stat().st_size>32*1024*1024 or hashlib.sha256(path.read_bytes()).hexdigest()!=digest:raise ValueError("predecessor adapter integrity failure")
@@ -120,7 +130,8 @@ def run(data,out,epochs,device,resume=None,phase2=False,phase3=False,phase4=Fals
     before={"validation":evaluate(encoded[1]),"heldout":evaluate(encoded[2])}
     if bench:before["structured_benchmark"]=llm_benchmark.evaluate(bench[0],generate_structured)
     for name,regression in regressions.items():before[f"{name}_regression"]=llm_benchmark.evaluate(regression[0],generate_structured)
-    learning_rate=3e-5 if phase7 else 5e-5 if phase4 or phase6 else 1e-4
+    if science:before["science_benchmark"]=llm_science.evaluate(science["heldout"][0],generate_structured)
+    learning_rate=3e-5 if phase7 or phase9 else 5e-5 if phase4 or phase6 else 1e-4
     optimizer=torch.optim.AdamW([p for p in model.parameters() if p.requires_grad],lr=learning_rate,weight_decay=0.01)
     trace=[];started=time.monotonic()
     for epoch in range(0 if reference_only else epochs):
@@ -135,11 +146,13 @@ def run(data,out,epochs,device,resume=None,phase2=False,phase3=False,phase4=Fals
             torch.nn.utils.clip_grad_norm_([p for p in model.parameters() if p.requires_grad],1.0,error_if_nonfinite=True)
             optimizer.step()
             trace.append(float(loss.item()))
+            if len(trace)%20==0:print(f"training step {len(trace)} loss {trace[-1]:.5f}",flush=True)
     if reference_only:after=before
     else:
         after={"validation":evaluate(encoded[1]),"heldout":evaluate(encoded[2])}
         if bench:after["structured_benchmark"]=llm_benchmark.evaluate(bench[0],generate_structured)
         for name,regression in regressions.items():after[f"{name}_regression"]=llm_benchmark.evaluate(regression[0],generate_structured)
+        if science:after["science_benchmark"]=llm_science.evaluate(science["heldout"][0],generate_structured)
     generations=generate_examples()
     model.save_pretrained(out/"adapter",safe_serialization=True)
     tok.save_pretrained(out/"tokenizer")
@@ -150,11 +163,18 @@ def run(data,out,epochs,device,resume=None,phase2=False,phase3=False,phase4=Fals
             "datasets":{name:{"samples":len(rows),"sha256":digest} for name,(rows,_,digest) in zip(("train","validation","heldout"),loaded)},
             "adapter_sha256":hashes,"torch":torch.__version__,"transformers":transformers.__version__,"peft":peft.__version__,
             "elapsed_training_and_final_evaluation_seconds":round(time.monotonic()-started,3),
-            "phase":phase,"learning_rate":learning_rate,"resumed_adapter":resume is not None,"predecessor_run":47540052595 if phase8 and reference_only else 47537434646 if phase7 else 47534737771 if phase6 else 47533151590 if reference_only else 47531985109 if phase4 else 47531231437 if phase3 else 47530605835 if resume else None,"optimizer_state_resumed":False,"structured_benchmark_sha256":bench[1] if bench else None,"prior_benchmarks_sha256":{name:item[1] for name,item in regressions.items()},
+            "phase":phase,"learning_rate":learning_rate,"resumed_adapter":resume is not None,"predecessor_run":47542855542 if phase9 else 47540052595 if phase8 and reference_only else 47537434646 if phase7 else 47534737771 if phase6 else 47533151590 if reference_only else 47531985109 if phase4 else 47531231437 if phase3 else 47530605835 if resume else None,"optimizer_state_resumed":False,"structured_benchmark_sha256":bench[1] if bench else None,"prior_benchmarks_sha256":{name:item[1] for name,item in regressions.items()},
             "production_eligible":False,"activated":False,"limitations":"Small authored synthetic corpus; token loss is not factual accuracy. No independently validated safety, real-world grounding or generalization."}
     if phase7 or phase8:
         from llm_review import review
         report["candidate_review"]=review(before,after)
+    if science:
+        report["document_datasets"]={name:{"samples":n,"sha256":entry[1]} for name,n,entry in zip(("train","validation","heldout"),doc_counts,loaded)}
+        report["science_datasets"]={name:{"samples":len(cases),"manifest_sha256":digest} for name,(cases,digest) in science.items()}
+        report["combined_training_samples"]=len(loaded[0][0])
+        report["combined_validation_samples"]=len(loaded[1][0])
+        report.pop("datasets")
+        report["candidate_review"]=llm_science.review(before,after)
     (out/"report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2,allow_nan=False),encoding="utf-8")
     print(json.dumps(report,ensure_ascii=False,indent=2,allow_nan=False),flush=True)
 
@@ -173,4 +193,5 @@ if __name__=="__main__":
     p.add_argument("--phase6",action="store_true")
     p.add_argument("--phase7",action="store_true")
     p.add_argument("--phase8",action="store_true")
-    a=p.parse_args();run(a.data,a.output,a.epochs,a.device,a.resume_adapter,a.phase2,a.phase3,a.phase4,a.phase5,a.reference_only,a.phase6,a.phase7,a.phase8)
+    p.add_argument("--phase9",action="store_true")
+    a=p.parse_args();run(a.data,a.output,a.epochs,a.device,a.resume_adapter,a.phase2,a.phase3,a.phase4,a.phase5,a.reference_only,a.phase6,a.phase7,a.phase8,a.phase9)
