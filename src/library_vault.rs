@@ -267,6 +267,123 @@ pub fn query_interactive(path:&Path,action:&str,args:&[String])->io::Result<serd
     Ok(value)
 }
 
+/// Append-only signed text publication. No plaintext temporary files.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Publication{
+    pub title:String,pub text:String,
+    #[serde(default)] pub parents:Vec<String>,
+    #[serde(default)] pub sources:Vec<String>,
+}
+#[derive(Debug,Serialize)]
+pub struct PublicationReport{
+    pub revision_id:String,pub object_id:String,pub author_fingerprint:String,
+    pub changed:bool,pub library:Report,
+}
+const MAX_PUBLICATION:usize=1024*1024;
+impl Publication{
+    fn validate(&self)->io::Result<()>{
+        if self.title.trim().is_empty()||self.title.len()>800||self.title.contains('\0')
+            ||self.text.trim().is_empty()||self.text.len()>128*1024||self.text.contains('\0')
+            ||self.parents.len()>128||self.sources.len()>128
+            ||self.parents.iter().any(|p|!valid_id(p))
+            ||self.parents.iter().collect::<BTreeSet<_>>().len()!=self.parents.len()
+            ||self.sources.iter().any(|s|s.is_empty()||s.len()>4096||s.contains('\0')||s.contains('\n')||s.contains('\r')||s.starts_with("urn:nexus:")){
+            return Err(invalid("invalid private publication fields"));
+        }
+        Ok(())
+    }
+}
+/// A cooperating writer must acquire the exclusive sibling lock before opening
+/// the snapshot. A process crash leaves the lock for explicit operator recovery.
+struct WriterLock{path:PathBuf,_file:Option<fs::File>}
+impl WriterLock{
+    fn acquire(vault:&Path)->io::Result<Self>{
+        let mut name=vault.file_name().ok_or_else(||invalid("invalid vault filename"))?.to_os_string();
+        name.push(".writer-lock");
+        let path=parent(vault).join(name);
+        let mut options=fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)] {use std::os::unix::fs::OpenOptionsExt;options.mode(0o600);}
+        let file=options.open(&path)?;
+        Ok(Self{path,_file:Some(file)})
+    }
+}
+impl Drop for WriterLock{
+    fn drop(&mut self){
+        // Close before removing on Windows.
+        drop(self._file.take());let _=fs::remove_file(&self.path);
+    }
+}
+fn append_record(out:&mut Vec<u8>,kind:u8,id:&str,bytes:&[u8])->io::Result<()>{
+    if !valid_id(id)||bytes.len()>crate::MAX_OBJECT_BYTES
+        ||(kind==1&&bytes.len()>MAX_REVISION)
+        ||out.len()+69+bytes.len()>backup::MAX_BYTES{
+        return Err(invalid("new snapshot exceeds bounds"));
+    }
+    out.push(kind);out.extend(id.as_bytes());out.extend((bytes.len() as u32).to_be_bytes());out.extend(bytes);Ok(())
+}
+pub fn publish(path:&Path,password:&[u8],key:&ed25519_dalek::SigningKey,request:&Publication)->io::Result<PublicationReport>{
+    request.validate()?;
+    if !fs::symlink_metadata(path)?.is_file(){return Err(invalid("vault must be a regular file"));}
+    // Canonicalize the parent, not the final component, to reject symlinks.
+    let path=fs::canonicalize(parent(path))?.join(path.file_name().ok_or_else(||invalid("invalid vault filename"))?);
+    let _lock=WriterLock::acquire(&path)?;
+    let original=read_envelope(&path)?;
+    let plain=backup::open(&original,password)?;
+    let snapshot=parse(&plain)?;
+    let original_report=validate(&snapshot,plain.len())?;
+    for id in &request.parents{
+        if !snapshot.revisions.contains_key(id.as_str()){return Err(invalid("missing publication parent"));}
+    }
+    let object_id=blake3::hash(request.text.as_bytes()).to_hex().to_string();
+    let signed=SignedRevision::sign(crate::knowledge::Revision{
+        title:request.title.clone(),object:object_id.clone(),parents:request.parents.clone(),sources:request.sources.clone(),
+    },key);
+    let revision_id=signed.id();
+    let author_fingerprint=crate::identity::fingerprint(&signed.author);
+    if snapshot.revisions.contains_key(revision_id.as_str()){
+        return Ok(PublicationReport{revision_id,object_id,author_fingerprint,changed:false,library:original_report});
+    }
+    let revision=Zeroizing::new(serde_json::to_vec(&signed).map_err(io::Error::other)?);
+    let add_object=!snapshot.objects.contains_key(object_id.as_str());
+    let count=snapshot.objects.len()+snapshot.revisions.len()+1+usize::from(add_object);
+    if count>MAX_ENTRIES{return Err(invalid("library entry limit exceeded"));}
+    // Preserve every old record byte for byte. Only the record count and new
+    // append-only records differ from the authenticated previous payload.
+    let extra=69+revision.len()+if add_object{69+request.text.len()}else{0};
+    if plain.len()+extra>backup::MAX_BYTES{return Err(invalid("library snapshot exceeds size limit"));}
+    let mut candidate=Zeroizing::new(Vec::with_capacity(plain.len()+extra));
+    candidate.extend_from_slice(&plain);
+    candidate[8..12].copy_from_slice(&(count as u32).to_be_bytes());
+    if add_object{append_record(&mut candidate,0,&object_id,request.text.as_bytes())?;}
+    append_record(&mut candidate,1,&revision_id,&revision)?;
+    let report=validate(&parse(&candidate)?,candidate.len())?;
+    let ciphertext=backup::seal(&candidate,password)?;
+    if backup::open(&ciphertext,password)?.as_slice()!=candidate.as_slice(){
+        return Err(invalid("candidate authentication verification failed"));
+    }
+    let mut tmp=tempfile::NamedTempFile::new_in(parent(&path))?;
+    tmp.write_all(&ciphertext)?;tmp.as_file().sync_all()?;
+    // Detect changes by other cooperating tools or an external replacement
+    // before publishing. This is not an OS-wide compare-and-swap guarantee.
+    if read_envelope(&path)?!=original{return Err(invalid("vault changed; retry from current version"));}
+    tmp.persist(&path).map_err(|e|e.error)?;
+    Ok(PublicationReport{revision_id,object_id,author_fingerprint,changed:true,library:report})
+}
+
+pub fn publish_interactive(path:&Path,key_path:&Path,input:&Path)->io::Result<PublicationReport>{
+    if !fs::symlink_metadata(input)?.is_file(){return Err(invalid("publication input must be a regular file"));}
+    let mut bytes=Zeroizing::new(Vec::new());
+    fs::File::open(input)?.take(MAX_PUBLICATION as u64+1).read_to_end(&mut *bytes)?;
+    if bytes.len()>MAX_PUBLICATION{return Err(invalid("publication input too large"));}
+    let request:Publication=serde_json::from_slice(&bytes).map_err(|_|invalid("invalid publication JSON"))?;
+    request.validate()?;
+    let password=Zeroizing::new(rpassword::prompt_password("Library vault passphrase: ")?);
+    let key=crate::keyvault::load_interactive(key_path)?;
+    publish(path,password.as_bytes(),&key,&request)
+}
+
 pub fn restore(path:&Path,target:&Path,password:&[u8])->io::Result<Report>{
     let target=new_path(target)?;
     let payload=backup::open(&read_envelope(path)?,password)?;
@@ -389,5 +506,60 @@ mod tests{
         data[8..12].copy_from_slice(&1u32.to_be_bytes());assert!(parse(&data).is_err());
         data.truncate(12+69+4);assert!(parse(&data).is_ok());
         let last=data.len()-1;data[last]^=1;assert!(parse(&data).is_err());
+    }
+
+    #[test]
+    fn publish_preserves_history_and_rejects_invalid_writes(){
+        let t=tempfile::tempdir().unwrap();let root=t.path().join("library");let h=library(&root);
+        let key=SigningKey::from_bytes(&[37;32]);
+        let first=publish(&h,&key,"original evidence",vec![]);
+        let old_revision=get(&h.revisions,&first).unwrap();
+        let vault=t.path().join("private.nxl");
+        create(&root,&vault,PASS).unwrap();
+        let previous=fs::read(&vault).unwrap();
+        let request=Publication{title:"Éducation".into(),text:"New private evidence 水".into(),
+            parents:vec![first.clone()],sources:vec!["https://example.org/research".into()]};
+        {
+            let _lock=WriterLock::acquire(&vault).unwrap();
+            assert!(super::publish(&vault,PASS,&key,&request).is_err());
+            assert_eq!(fs::read(&vault).unwrap(),previous);
+        }
+        let missing=Publication{title:"Missing parent".into(),text:"Evidence".into(),
+            parents:vec!["f".repeat(64)],sources:vec![]};
+        assert!(super::publish(&vault,PASS,&key,&missing).is_err());
+        assert_eq!(fs::read(&vault).unwrap(),previous);
+        assert!(super::publish(&vault,b"wrong password fixture",&key,&request).is_err());
+        assert_eq!(fs::read(&vault).unwrap(),previous);
+        let report=super::publish(&vault,PASS,&key,&request).unwrap();
+        assert!(report.changed);assert_eq!(report.library.revisions,2);
+        let current=fs::read(&vault).unwrap();
+        assert_ne!(current,previous);
+        assert!(!current.windows(request.text.len()).any(|w|w==request.text.as_bytes()));
+        let session=ReadSession::open(&vault,PASS).unwrap();
+        let document=session.read(&report.revision_id).unwrap();
+        assert_eq!(document.text.as_deref(),Some(request.text.as_str()));
+        assert_eq!(document.parents,vec![first.clone()]);
+        assert_eq!(document.sources,request.sources);
+        assert_eq!(session.search("education",10).unwrap()[0].id,report.revision_id);
+        let snapshot=parse(&session.payload).unwrap();
+        assert_eq!(*snapshot.revisions.get(first.as_str()).unwrap(),old_revision.as_slice());
+        let again=super::publish(&vault,PASS,&key,&request).unwrap();
+        assert!(!again.changed);assert_eq!(again.revision_id,report.revision_id);
+        assert_eq!(fs::read(&vault).unwrap(),current);
+        assert_eq!(crate::list(&h.revisions).unwrap().len(),1);
+        assert!(!t.path().join("private.nxl.writer-lock").exists());
+        assert_eq!(fs::read_dir(t.path()).unwrap().count(),2);
+    }
+    #[test]
+    fn publication_rejects_invalid_metadata_and_reserved_sources(){
+        let mut request=Publication{title:"Title".into(),text:"Text".into(),parents:vec![],sources:vec![]};
+        assert!(request.validate().is_ok());
+        request.sources.push(crate::attachments::MARKER.into());
+        assert!(request.validate().is_err());request.sources.clear();
+        request.parents=vec!["a".repeat(64),"a".repeat(64)];
+        assert!(request.validate().is_err());
+        request.parents.clear();request.text="x".repeat(128*1024+1);
+        assert!(request.validate().is_err());
+        assert!(serde_json::from_str::<Publication>(r#"{"title":"A","text":"B","unknown":true}"#).is_err());
     }
 }
