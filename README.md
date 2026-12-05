@@ -256,3 +256,6 @@ Signed arithmetic experiment documents now link to a reproduction page. The brow
 
 ## v0.59: IDE workspace persistence foundation
 The new local SQLite workspace stores named projects and unsigned editable documents separately from the signed library. Bounded documents, optimistic version checks, archive/restore, literal search and library scoping are tested. No executable code, credentials or arbitrary filesystem paths are accepted by this module. It is a private local database, not encrypted; trust the device. UI integration follows in the next version.
+
+## v0.60: project IDE on web and desktop
+Enable the optional unsigned workspace with --workspace-db PATH (outside the signed library) on the hub, start_local or desktop launcher. Projects supports creation, document search, editing with version conflict protection, a safe Markdown subset preview of saved content, archive/restore and review-before-sign publishing when --publish-key is also enabled. Forms enforce origin and CSRF checks. No arbitrary file browsing, code execution, automatic publishing or remote access. The database is unencrypted, and mobile native clients do not yet share it.

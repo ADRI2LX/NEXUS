@@ -14,6 +14,8 @@ import registry
 import api
 import publishing
 import secrets
+import ide_store
+import ide_view
 from resources import resource
 
 PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -42,7 +44,8 @@ def document_html(doc):
     parents="".join('<li><a href="/document?id='+esc(parent)+'">'+esc(parent)+'</a></li>' for parent in doc["parents"] if len(parent)==64 and all(c in "0123456789abcdef" for c in parent))
     return '<p><a href="/">Back</a></p>'+heading+body+"<h3>Declared sources</h3><ul>"+sources+"</ul><h3>Parent revisions</h3><ul>"+parents+"</ul>"
 
-def make_handler(binary, library, model=None, model_registry=None, embedding_index=None, embedding_model=None, publish_key=None, trust_policy=None, trusted_only=False):
+def make_handler(binary, library, model=None, model_registry=None, embedding_index=None, embedding_model=None, publish_key=None, trust_policy=None, trusted_only=False, workspace_db=None):
+    ide=ide_store.Store(workspace_db,library) if workspace_db else None
     if trusted_only and trust_policy is None:raise ValueError("trusted-only requires policy")
     signing_key=publishing.key_path(publish_key,library) if publish_key else None
     csrf=secrets.token_hex(32)
@@ -73,7 +76,53 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
             self.send_header("Content-Security-Policy","default-src 'none'; frame-ancestors 'none'")
             self.end_headers()
             self.wfile.write(body)
+        def html_response(self,status,body,route):
+            data=body.encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type","text/html; charset=utf-8")
+            self.send_header("Content-Length",str(len(data)))
+            self.send_header("Cache-Control","no-store")
+            self.send_header("Referrer-Policy","same-origin" if route in ("/compose","/ide","/ide/edit") else "no-referrer")
+            self.send_header("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+            self.send_header("X-Content-Type-Options","nosniff")
+            self.end_headers()
+            self.wfile.write(data)
+        def ide_post(self):
+            if ide is None:self.send_error(404);return
+            host=self.headers.get("Host")
+            if host not in {f"127.0.0.1:{self.server.server_port}",f"localhost:{self.server.server_port}"} or self.headers.get("Origin")!="http://"+host or self.headers.get("Sec-Fetch-Site")=="cross-site":
+                self.send_error(403);return
+            if self.headers.get_content_type()!="application/x-www-form-urlencoded" or self.headers.get("Transfer-Encoding"):
+                self.send_error(415);return
+            fields={}
+            try:
+                length=int(self.headers.get("Content-Length","0"))
+                if not 0<length<=ide_view.MAX_FORM:raise ValueError("invalid form size")
+                self.connection.settimeout(15);raw=self.rfile.read(length)
+                if len(raw)!=length:raise ValueError("incomplete form")
+                fields=ide_view.parse(raw)
+                token=fields.get("csrf","")
+                if not publishing.ID.fullmatch(token) or not secrets.compare_digest(token,csrf):self.send_error(403);return
+                action=fields.get("action")
+                if action=="project":
+                    project=ide.create_project(fields["name"]);location="/ide?project="+project
+                elif action=="save":
+                    key=ide.save(fields["project"],fields["title"],fields["body"],fields.get("id") or None,int(fields["version"]))
+                    location="/ide/edit?id="+key
+                elif action in ("archive","restore"):
+                    key=fields["id"];ide.archive(key,int(fields["version"]),action=="archive")
+                    location="/ide/edit?id="+key
+                else:raise ValueError("unknown action")
+            except ide_store.Conflict as e:
+                if fields.get("action")=="save":
+                    content='<h1>Edit conflict</h1><div class="notice">'+workspace.esc(str(e))+' Copy your submitted text before reopening.</div><p>'+workspace.esc(fields["title"])+'</p><pre>'+workspace.esc(fields["body"])+'</pre><p><a href="'+workspace.url("/ide/edit",id=fields["id"])+'">Reopen current document</a></p>'
+                else:content='<div class="notice">Document changed. <a href="/ide">Reopen workspace</a>.</div>'
+                self.html_response(409,workspace.page("Edit conflict","/ide",content,version,publishing_enabled=signing_key is not None,ide_enabled=True),"/ide");return
+            except (KeyError,ValueError,OSError,ide_store.sqlite3.Error):
+                self.send_error(400,"Workspace operation rejected");return
+            self.send_response(303);self.send_header("Location",location);self.send_header("Cache-Control","no-store");self.send_header("Content-Length","0");self.end_headers()
         def do_POST(self):
+            if self.path=="/ide":return self.ide_post()
             allowed_hosts={f"127.0.0.1:{self.server.server_port}",f"localhost:{self.server.server_port}"}
             host=self.headers.get("Host")
             if self.path!="/compose" or signing_key is None:
@@ -172,8 +221,15 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
                             error="Invalid request or phrasebook unavailable."
                     content=workspace.translation_view(fields,result,error)
                     title="Translate"
+                elif route=="/ide" and ide is not None:
+                    content=ide_view.explorer(ide,csrf,api.one(params,"project",""),q,api.one(params,"archived","0")=="1")
+                    title="Projects"
+                elif route=="/ide/edit" and ide is not None:
+                    content=ide_view.editor(ide,csrf,api.one(params,"project",""),api.one(params,"id",""),publishing_enabled=signing_key is not None)
+                    title="Editor"
                 elif route=="/compose" and signing_key is not None:
-                    content=workspace.compose(csrf)
+                    draft=api.one(params,"draft","")
+                    content=workspace.compose(csrf,ide.read(draft) if draft and ide is not None else None)
                     title="Publish"
                 elif route=="/models":
                     content=workspace.models(registry.inventory(registry_root),registry.active(registry_root))
@@ -204,19 +260,11 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
                 else:
                     self.send_error(404)
                     return
-                body=workspace.page(title,route,content,version,publishing_enabled=signing_key is not None).encode()
-            except (OSError,ValueError,subprocess.SubprocessError):
+                body=workspace.page(title,route,content,version,publishing_enabled=signing_key is not None,ide_enabled=ide is not None)
+            except (OSError,ValueError,subprocess.SubprocessError,ide_store.sqlite3.Error):
                 self.send_error(503,"Local library unavailable")
                 return
-            self.send_response(200)
-            self.send_header("Content-Type","text/html; charset=utf-8")
-            self.send_header("Content-Length",str(len(body)))
-            self.send_header("Cache-Control","no-store")
-            self.send_header("Referrer-Policy","same-origin" if route=="/compose" else "no-referrer")
-            self.send_header("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
-            self.send_header("X-Content-Type-Options","nosniff")
-            self.end_headers()
-            self.wfile.write(body)
+            self.html_response(200,body,route)
     return Handler
 
 def main():
@@ -231,8 +279,9 @@ def main():
     parser.add_argument("--publish-key",type=pathlib.Path,help="Explicitly enable local signing using a dedicated raw key")
     parser.add_argument("--trust-policy",type=pathlib.Path)
     parser.add_argument("--trusted-only",action="store_true")
+    parser.add_argument("--workspace-db",type=pathlib.Path,help="Enable private editable project workspace")
     args=parser.parse_args()
-    server=HTTPServer(("127.0.0.1",args.port),make_handler(args.binary.resolve(strict=True),args.library.resolve(),args.model,args.model_registry,args.embedding_index,args.embedding_model,args.publish_key,args.trust_policy,args.trusted_only))
+    server=HTTPServer(("127.0.0.1",args.port),make_handler(args.binary.resolve(strict=True),args.library.resolve(),args.model,args.model_registry,args.embedding_index,args.embedding_model,args.publish_key,args.trust_policy,args.trusted_only,args.workspace_db))
     print(f"NEXUS Hub: http://127.0.0.1:{server.server_port}")
     server.serve_forever()
 

@@ -45,6 +45,7 @@ def main():
     p.add_argument("--no-browser",action="store_true")
     p.add_argument("--self-test",action="store_true")
     p.add_argument("--publish-key",type=pathlib.Path)
+    p.add_argument("--workspace-db",type=pathlib.Path)
     p.add_argument("--model")
     p.add_argument("--embedding-index",type=pathlib.Path)
     p.add_argument("--embedding-model")
@@ -56,7 +57,7 @@ def main():
     binary=a.binary.resolve(strict=True)
     if a.self_test:return self_test(binary)
     a.library.mkdir(parents=True,exist_ok=True)
-    with HTTPServer(("127.0.0.1",a.port),hub.make_handler(binary,a.library.resolve(),model=a.model,model_registry=a.model_registry,embedding_index=a.embedding_index,embedding_model=a.embedding_model,publish_key=a.publish_key,trust_policy=a.trust_policy,trusted_only=a.trusted_only)) as server:
+    with HTTPServer(("127.0.0.1",a.port),hub.make_handler(binary,a.library.resolve(),model=a.model,model_registry=a.model_registry,embedding_index=a.embedding_index,embedding_model=a.embedding_model,publish_key=a.publish_key,trust_policy=a.trust_policy,trusted_only=a.trusted_only,workspace_db=a.workspace_db)) as server:
         url=f"http://127.0.0.1:{server.server_port}/"
         print("NEXUS Desktop | "+url+" | Ctrl+C to stop",flush=True)
         if not a.no_browser:webbrowser.open(url)
