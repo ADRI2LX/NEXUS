@@ -145,11 +145,33 @@ public final class OfflineActivity extends Activity {
                 i.putExtra(Intent.EXTRA_TITLE,"nexus-drafts.json");startActivityForResult(i,BACKUP);
             }).show();
     }
+    private void migrateActiveDrafts(){
+        new AlertDialog.Builder(this).setTitle(tr("Encrypt active drafts?","Chiffrer les brouillons actifs ?"))
+            .setMessage(tr("Saved drafts will move to encrypted storage (4 MiB limit). The original SQLite copy remains unencrypted. Keep an independent portable backup. Losing the device key may prevent access.","Les brouillons enregistrés seront migrés vers un stockage chiffré (4 Mio maximum). La copie SQLite originale reste non chiffrée. Gardez une sauvegarde portable indépendante. La perte de la clé peut empêcher l’accès."))
+            .setNegativeButton(tr("Cancel","Annuler"),null)
+            .setPositiveButton(tr("Migrate","Migrer"),(dialog,which)->{
+                if(deviceRecoveryBusy)return;
+                deviceRecoveryBusy=true;
+                new Thread(()->{
+                    boolean success=false;
+                    try(DraftStore local=new DraftStore(getApplicationContext())){local.migrateActive();success=true;}
+                    catch(RuntimeException e){diagnostic("Active draft migration",e);}
+                    final boolean done=success;
+                    runOnUiThread(()->{
+                        deviceRecoveryBusy=false;
+                        if(isDestroyed()||isFinishing())return;
+                        if(!editing)home();
+                        Toast.makeText(this,done?tr("Encrypted storage activated","Stockage chiffré activé"):
+                            tr("Migration not confirmed; check storage status","Migration non confirmée ; vérifiez le stockage"),Toast.LENGTH_LONG).show();
+                    });
+                },"nexus-active-draft-migration").start();
+            }).show();
+    }
     private void deviceDraftRecovery(boolean restore){
         new AlertDialog.Builder(this)
             .setTitle(restore?tr("Restore device recovery copy","Restaurer la copie locale"):tr("Create device recovery copy","Créer une copie locale"))
             .setMessage(restore?tr("Restore missing drafts from the encrypted device copy. Existing drafts are not overwritten.","Restaure les brouillons manquants depuis la copie chiffrée de cet appareil. Aucun brouillon existant ne sera écrasé."):
-                tr("Replace the previous device recovery copy with all saved drafts (4 MiB limit). The key stays in Android Keystore. This copy cannot survive app removal or key loss; keep a separate portable backup. Active drafts are not encrypted.","Remplace la copie locale précédente par les brouillons enregistrés (4 Mio maximum). La clé reste dans Android Keystore. La désinstallation ou la perte de la clé rend cette copie inutilisable ; gardez une sauvegarde portable séparée. Les brouillons actifs ne sont pas chiffrés."))
+                tr("Replace the previous device recovery copy with all saved drafts (4 MiB limit). The key stays in Android Keystore. This copy cannot survive app removal or key loss; keep a separate portable backup. This is separate from active draft storage.","Remplace la copie locale précédente par les brouillons enregistrés (4 Mio maximum). La clé reste dans Android Keystore. La désinstallation ou la perte de la clé rend cette copie inutilisable ; gardez une sauvegarde portable séparée. Cette copie est distincte du stockage actif."))
             .setNegativeButton(tr("Cancel","Annuler"),null)
             .setPositiveButton(tr("Continue","Continuer"),(dialog,which)->{
                 if(deviceRecoveryBusy)return;
@@ -594,6 +616,8 @@ public final class OfflineActivity extends Activity {
         button(root,tr("Export signed library (up to 1 MiB)","Exporter la bibliothèque signée (1 Mio max.)"),()->new AlertDialog.Builder(this).setMessage(tr("Unencrypted signed documents. Choose a trusted destination.","Documents signés non chiffrés. Choisissez un emplacement de confiance.")).setNegativeButton(tr("Cancel","Annuler"),null).setPositiveButton(tr("Export","Exporter"),(d,w)->exportSignedBundle("")).show());
         button(root,tr("Application updates","Mises à jour"),this::updateDialog);
         label(root,tr("Library care","Gestion de la bibliothèque"),18,INK,true);
+        label(root,store.isEncrypted()?tr("Encrypted draft storage selected","Stockage chiffré sélectionné"):tr("Standard draft storage","Stockage standard"),14,MUTED,true);
+        if(!store.isEncrypted())button(root,tr("Encrypt active drafts","Chiffrer les brouillons actifs"),this::migrateActiveDrafts);
         button(root,tr("Back up documents","Sauvegarder les documents"),this::backupPicker);
         button(root,tr("Encrypted device recovery copy","Copie locale chiffrée"),()->deviceDraftRecovery(false));
         button(root,tr("Restore device recovery copy","Restaurer la copie locale"),()->deviceDraftRecovery(true));
@@ -656,7 +680,7 @@ public final class OfflineActivity extends Activity {
             });
             button(root,tr("Delete saved draft","Supprimer le document enregistré"),()->new AlertDialog.Builder(this).setTitle("Delete draft?")
                 .setMessage("This removes the local database entry, not any exported copies.")
-                .setNegativeButton("Cancel",null).setPositiveButton("Delete",(dialog,which)->{store.remove(draft.id);home();}).show());
+                .setNegativeButton("Cancel",null).setPositiveButton("Delete",(dialog,which)->{try{store.remove(draft.id);home();}catch(RuntimeException e){diagnostic("Delete draft",e);Toast.makeText(this,tr("Delete failed","Suppression impossible"),Toast.LENGTH_LONG).show();}}).show());
         }
         button(root,tr("Cancel / library","Retour à la bibliothèque"),this::leaveEditor);
     }

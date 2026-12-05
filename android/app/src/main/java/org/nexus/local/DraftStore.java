@@ -13,7 +13,24 @@ final class DraftStore extends SQLiteOpenHelper {
         final long id; final String title,text;
         Draft(long id,String title,String text){this.id=id;this.title=title;this.text=text;}
     }
-    DraftStore(Context c){super(c,"drafts.db",null,1);}
+    private final ActiveDraftStore active;
+    DraftStore(Context c){this(c,new ActiveDraftStore(c));}
+    DraftStore(Context c,ActiveDraftStore active){super(c,"drafts.db",null,1);this.active=active;}
+    boolean isEncrypted(){synchronized(DraftStore.class){return active.selected();}}
+    void migrateActive(){
+        synchronized(DraftStore.class){
+            if(active.selected())throw new IllegalStateException("Active encryption already selected");
+            List<ActiveDraftStore.Row> rows=new ArrayList<>();
+            try(Cursor c=getReadableDatabase().rawQuery("SELECT id,title,body,updated FROM drafts ORDER BY id",null)){
+                while(c.moveToNext()){
+                    if(rows.size()>=LIMIT)throw new IllegalStateException("Draft limit");
+                    rows.add(new ActiveDraftStore.Row(c.getLong(0),c.getString(1),c.getString(2),c.getLong(3)));
+                }
+            }
+            active.write(rows,true);
+            if(active.load().size()!=rows.size())throw new IllegalStateException("Migration verification failed");
+        }
+    }
     @Override public void onCreate(SQLiteDatabase db){
         db.execSQL("CREATE TABLE drafts(id INTEGER PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL, updated INTEGER NOT NULL)");
     }
@@ -26,6 +43,9 @@ final class DraftStore extends SQLiteOpenHelper {
         }
     }
     long save(long id,String title,String body){
+        synchronized(DraftStore.class){
+            if(active.selected())return active.save(id,title,body);
+
         if(!DraftRules.valid(title,body))throw new IllegalArgumentException("Invalid draft");
         SQLiteDatabase db=getWritableDatabase();
         ContentValues v=new ContentValues();
@@ -42,11 +62,18 @@ final class DraftStore extends SQLiteOpenHelper {
             db.setTransactionSuccessful();
             return result;
         }finally{db.endTransaction();}
+    
+        }
     }
     Draft find(long id){
+        synchronized(DraftStore.class){
+            if(active.selected())return active.find(id);
+
         try(Cursor c=getReadableDatabase().rawQuery("SELECT id,title,body FROM drafts WHERE id=?",new String[]{Long.toString(id)})){
             if(!c.moveToFirst())return null;
             return new Draft(c.getLong(0),c.getString(1),c.getString(2));
+        }
+    
         }
     }
     static final class Page{
@@ -56,6 +83,9 @@ final class DraftStore extends SQLiteOpenHelper {
     private static final String MATCH="title LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\'";
     List<Draft> search(String query){return page(query,0,100,false).drafts;}
     Page page(String query,int offset,int limit,boolean alphabetical){
+        synchronized(DraftStore.class){
+            if(active.selected())return active.page(query,offset,limit,alphabetical);
+
         if(offset<0||offset>LIMIT||limit<1||limit>100)throw new IllegalArgumentException("Page limit");
         String pattern=DraftRules.pattern(query);
         SQLiteDatabase db=getReadableDatabase();
@@ -70,8 +100,13 @@ final class DraftStore extends SQLiteOpenHelper {
             while(c.moveToNext())results.add(new Draft(c.getLong(0),c.getString(1),c.getString(2)));
         }
         return new Page(results,total,offset);
+    
+        }
     }
     List<DraftBackup.Entry> backup(){
+        synchronized(DraftStore.class){
+            if(active.selected())return active.backup();
+
         List<DraftBackup.Entry> rows=new ArrayList<>();
         long bytes=0;
         try(Cursor c=getReadableDatabase().rawQuery("SELECT title,body FROM drafts ORDER BY id",null)){
@@ -83,8 +118,13 @@ final class DraftStore extends SQLiteOpenHelper {
             }
         }
         return rows;
+    
+        }
     }
     int restore(List<DraftBackup.Entry> entries){
+        synchronized(DraftStore.class){
+            if(active.selected())return active.restore(entries);
+
         if(entries.size()>LIMIT)throw new IllegalArgumentException("Too many drafts");
         SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
         try{
@@ -101,6 +141,13 @@ final class DraftStore extends SQLiteOpenHelper {
             }
             db.setTransactionSuccessful();return added;
         }finally{db.endTransaction();}
+    
+        }
     }
-    void remove(long id){getWritableDatabase().delete("drafts","id=?",new String[]{Long.toString(id)});}
+    void remove(long id){
+        synchronized(DraftStore.class){
+            if(active.selected()){active.remove(id);return;}
+getWritableDatabase().delete("drafts","id=?",new String[]{Long.toString(id)});
+        }
+    }
 }
