@@ -1,5 +1,6 @@
 """End-to-end smoke test with the real compiled NEXUS Rust engine, no mocks."""
 import sys
+import json
 from pathlib import Path
 import tempfile
 import re
@@ -30,10 +31,10 @@ def http_lock(binary, library, store, key, marker):
         worker.start()
         origin = f"http://127.0.0.1:{server.server_port}"
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
-        def request(path, fields=None, site=None):
+        def request(path, fields=None, site=None, cross_site=False):
             req = urllib.request.Request(origin + path,
                 data=urlencode(fields).encode() if fields is not None else None,
-                headers={"Origin": site or origin} if fields is not None else {})
+                headers=({"Origin": site or origin} if fields is not None else {}) | ({"Sec-Fetch-Site":"cross-site"} if cross_site else {}))
             try:
                 with opener.open(req, timeout=60) as response:
                     return response.status, response.read().decode("utf-8"), response.headers
@@ -57,11 +58,24 @@ def http_lock(binary, library, store, key, marker):
             assert marker not in body and str(store.path) not in body
             assert headers["Cache-Control"] == "no-store"
             assert store._deadline == deadline
+            assert headers["Referrer-Policy"] == "same-origin"
+            status, raw, headers = request("/api/v1/security")
+            report = json.loads(raw)
+            assert status == 200 and report["workspace"]["session"] == "unlocked"
+            assert headers["Cache-Control"] == "no-store"
+            assert token not in raw and marker not in raw and str(store.path) not in raw
+            assert request("/api/v1/security?x=1")[0] == 400
+            assert request("/api/v1/security",cross_site=True)[0] == 403
+            assert request("/security",cross_site=True)[0] == 403
+            assert store._deadline == deadline
             assert request("/ide", fields)[0] == 303
             assert store.is_locked
             status, body, headers = request("/security")
             assert status == 200 and "Session: locked." in body and "Lock private workspace</button>" not in body
             assert marker not in body and str(store.path) not in body
+            status, raw, _ = request("/api/v1/security")
+            assert status == 200 and json.loads(raw)["workspace"]["session"] == "locked"
+            assert token not in raw and marker not in raw
             for path in ("/ide", location, "/ide/history?id=" + key + "&previous=1"):
                 status, body, headers = request(path)
                 assert status == 423 and marker not in body

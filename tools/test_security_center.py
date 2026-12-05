@@ -1,4 +1,6 @@
 import tempfile
+import os
+import json
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -56,3 +58,36 @@ class SecurityCenterTests(unittest.TestCase):
                 report = security_center.status(vault)
                 self.assertEqual(report["workspace"]["session"], "locked")
                 self.assertNotIn("Lock private workspace</button>", security_center.view(report, "fixture"))
+
+
+    def test_metadata_missing_size_and_permissions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "private-key"
+            self.assertEqual(security_center.file_status(path), "missing")
+            self.assertEqual(security_center.file_status(Path(tmp)), "not_regular")
+            path.write_bytes(b"x")
+            self.assertEqual(security_center.file_status(path, expected_size=32), "unexpected_size")
+            path.write_bytes(b"x"*32)
+            if os.name == "posix":
+                path.chmod(0o600)
+                self.assertEqual(security_center.file_status(path), "private_posix")
+                path.chmod(0o644)
+                self.assertEqual(security_center.file_status(path), "permissions_warning")
+                link = Path(tmp) / "link"
+                link.symlink_to(path)
+                self.assertEqual(security_center.file_status(link), "not_regular")
+            else:
+                self.assertEqual(security_center.file_status(path), "acl_not_checked")
+
+    def test_report_redacts_paths_and_key_material(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            key = Path(tmp) / "secret-path-marker"
+            key.write_bytes(b"secret-key-material-marker-12345")
+            with patch.object(Path, "open", side_effect=AssertionError("unexpected file read")):
+                report = security_center.status(None, publishing=True, signing_key=key)
+            encoded = json.dumps(report)
+            self.assertEqual(report["schema"], 2)
+            self.assertNotIn("secret-path-marker", encoded)
+            self.assertNotIn("secret-key-material-marker", encoded)
+            self.assertNotIn(str(tmp), encoded)
+            self.assertFalse(report["production_certified"])

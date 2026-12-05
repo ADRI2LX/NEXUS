@@ -66,6 +66,10 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
     def report(*args):
         p=subprocess.run([str(binary),*args],capture_output=True,text=True,encoding="utf-8",timeout=30)
         return json.loads(p.stdout)
+    def security_report():
+        return security_center.status(ide,publishing=signing_key is not None,signing_key=signing_key,
+                                      trust_policy=trust_policy is not None,trusted_only=trusted_only,
+                                      peers=peer_registry is not None)
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format, *args):
             # Avoid recording query strings, document IDs or local model questions.
@@ -90,7 +94,7 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
             self.send_header("Content-Type","text/html; charset=utf-8")
             self.send_header("Content-Length",str(len(data)))
             self.send_header("Cache-Control","no-store")
-            self.send_header("Referrer-Policy","same-origin" if route in ("/compose","/ide","/ide/edit","/ide/history","/updates") else "no-referrer")
+            self.send_header("Referrer-Policy","same-origin" if route in ("/compose","/ide","/ide/edit","/ide/history","/updates","/security") else "no-referrer")
             self.send_header("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
             self.send_header("X-Content-Type-Options","nosniff")
             self.end_headers()
@@ -237,7 +241,11 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
                 if self.headers.get("Sec-Fetch-Site")=="cross-site":
                     self.api_response(403,{"error":"cross-site access denied"})
                     return
-                try:payload=api.dispatch(parsed.path,params,run,report,library,version)
+                try:
+                    if parsed.path=="/api/v1/security":
+                        if params or parsed.query:raise api.BadRequest("security report does not accept parameters")
+                        payload=security_report()
+                    else:payload=api.dispatch(parsed.path,params,run,report,library,version)
                 except api.BadRequest as e:self.api_response(400,{"error":str(e)})
                 except KeyError:self.api_response(404,{"error":"unknown API endpoint"})
                 except (OSError,ValueError,subprocess.SubprocessError):self.api_response(503,{"error":"local engine unavailable"})
@@ -285,10 +293,8 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
                 elif route=="/security":
                     if self.headers.get("Sec-Fetch-Site")=="cross-site":
                         self.send_error(403);return
-                    if params:raise ValueError("security page does not accept parameters")
-                    content=security_center.view(security_center.status(
-                        ide,publishing=signing_key is not None,trust_policy=trust_policy is not None,
-                        trusted_only=trusted_only,peers=peer_registry is not None),csrf)
+                    if params or parsed.query:raise ValueError("security page does not accept parameters")
+                    content=security_center.view(security_report(),csrf)
                     title="Security center"
                 elif route=="/integrity":
                     content=workspace.integrity(report("audit",str(library)))

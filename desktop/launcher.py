@@ -41,6 +41,10 @@ def self_test(binary):
                     page=response.read().decode("utf-8")
                     assert "Security center" in page and "Not enabled" in page and "Not verified" in page
                     assert response.headers["Cache-Control"]=="no-store"
+                with opener.open(base+"/api/v1/security",timeout=20) as response:
+                    report=json.load(response)
+                    assert report["schema"]==2 and report["workspace"]["mode"]=="disabled"
+                    assert report["production_certified"] is False
                 with opener.open(base+"/translate?source=fr&target=sw&text=Merci",timeout=20) as response:
                     assert "Asante" in response.read().decode("utf-8")
             finally:server.shutdown();thread.join(timeout=5)
