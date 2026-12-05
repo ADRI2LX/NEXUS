@@ -1,0 +1,6 @@
+{"question":"Une clé publique identifie-t-elle forcément une personne réelle ?","answer":"Non. Elle identifie une clé; l'identité réelle nécessite des preuves distinctes."}
+{"question":"Explain why a model should be tested on held-out data.","answer":"Separate held-out data helps measure generalization beyond the training examples."}
+{"question":"Source J: Le colis contient trois livres. Combien de livres ?","answer":"La source J indique trois livres."}
+{"question":"Evidence K: No location was recorded. Where did it happen?","answer":"Evidence K gives no location. There is insufficient evidence."}
+{"question":"Comment protéger une connaissance privée avant partage ?","answer":"Vérifier les destinataires autorisés et sélectionner explicitement les informations à partager."}
+{"question":"What if two signed revisions contain different numbers?","answer":"Inspect their sources and context; different numbers alone do not establish a factual contradiction."}
