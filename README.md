@@ -310,3 +310,5 @@ Desktop and embedded mobile Rust now share crates/discovery. Android and iOS hav
 
 ## v0.75: visual peer registry
 Run the web or desktop launcher with --peer-registry PATH to an existing private registry outside the signed library. The Network workspace displays approved/revoked counts, labels, hostnames and complete fingerprints. Reloading reflects CLI changes. This is a read-only view, not live telemetry, automatic pairing or a remote management API. No browser-provided filesystem paths are accepted. Integration tests check escaped labels and revocation refresh on all desktop platforms. Mobile clients remain at 0.74.
+
+Android discovery build correction: the NDK clang and llvm-ar are now explicitly provided to C build scripts as well as the Rust linker, allowing BLAKE3 to cross-compile for each APK ABI. The Android workflow is rerun to verify this correction.

@@ -47,7 +47,9 @@ jobs:
             read -r target abi <<< "$pair"
             linker="$NDK/${target}26-clang"
             key="CARGO_TARGET_$(echo "$target" | tr '[:lower:]-' '[:upper:]_')_LINKER"
-            env "$key=$linker" cargo rustc --manifest-path mobile-core/Cargo.toml --release --target "$target" --lib --crate-type cdylib
+            cc_key="CC_$(echo "$target" | tr '-' '_')"
+            ar_key="AR_$(echo "$target" | tr '-' '_')"
+            env "$key=$linker" "$cc_key=$linker" "$ar_key=$NDK/llvm-ar" cargo rustc --manifest-path mobile-core/Cargo.toml --release --target "$target" --lib --crate-type cdylib
             mkdir -p "android/app/src/main/jniLibs/$abi"
             cp "mobile-core/target/$target/release/libnexus_mobile_core.so" "android/app/src/main/jniLibs/$abi/"
           done
