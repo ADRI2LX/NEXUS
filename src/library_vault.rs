@@ -278,6 +278,7 @@ pub struct FieldComparison{
     pub before:FieldEvidence,
     pub after:FieldEvidence,
     pub context:Option<ContextEvidence>,
+    pub measurement:Option<MeasurementComparison>,
     pub verdict:&'static str,
     pub factual_truth_verified:bool,
     pub semantic_contradiction_assessed:bool,
@@ -288,6 +289,68 @@ pub struct ContextEvidence{
     pub before:FieldEvidence,
     pub after:FieldEvidence,
     pub status:&'static str,
+}
+/// Finite allowlist of exact conversions. Integer arithmetic in trillionths
+/// of the base unit (m, g, s) avoids binary floating point and rounding.
+#[derive(Serialize)]
+pub struct MeasurementComparison{
+    pub status:&'static str,
+    pub before_dimension:&'static str,
+    pub after_dimension:&'static str,
+    pub before_normalized:String,
+    pub after_normalized:String,
+    pub before_unit:&'static str,
+    pub after_unit:&'static str,
+}
+struct Measurement{scaled:i128,dimension:&'static str,unit:&'static str}
+fn measurement(value:&str)->Option<Measurement>{
+    if value.len()>80{return None;}
+    let mut parts=value.split_whitespace();
+    let raw=parts.next()?;
+    let (dimension,unit,numerator,divisor)=match parts.next(){
+        None=>("number","",1i128,1i128),
+        Some("mm")=>("length","m",1,1000),
+        Some("cm")=>("length","m",1,100),
+        Some("m")=>("length","m",1,1),
+        Some("km")=>("length","m",1000,1),
+        Some("mg")=>("mass","g",1,1000),
+        Some("g")=>("mass","g",1,1),
+        Some("kg")=>("mass","g",1000,1),
+        Some("ms")=>("time","s",1,1000),
+        Some("s")=>("time","s",1,1),
+        Some("min")=>("time","s",60,1),
+        Some("h")=>("time","s",3600,1),
+        _=>return None,
+    };
+    if parts.next().is_some(){return None;}
+    let (negative,raw)=if let Some(s)=raw.strip_prefix('-'){(true,s)}
+        else{(false,raw.strip_prefix('+').unwrap_or(raw))};
+    let (whole,fraction)=raw.split_once('.').unwrap_or((raw,""));
+    if whole.is_empty()||whole.len()+fraction.len()>18||fraction.len()>9||
+        (raw.contains('.')&&fraction.is_empty())||
+        !whole.bytes().chain(fraction.bytes()).all(|c|c.is_ascii_digit()){return None;}
+    let digits=format!("{whole}{fraction}").parse::<i128>().ok()?;
+    let factor=10i128.pow((12-fraction.len()) as u32);
+    let scaled=digits.checked_mul(factor)?.checked_mul(numerator)?.checked_div(divisor)?;
+    // The minimum scaling factor is 1000, divisible by every allowed divisor.
+    Some(Measurement{scaled:if negative{-scaled}else{scaled},dimension,unit})
+}
+fn display_measurement(scaled:i128)->String{
+    let magnitude=scaled.abs();let whole=magnitude/1_000_000_000_000;
+    let fractional=magnitude%1_000_000_000_000;
+    let sign=if scaled<0{"-"}else{""};
+    if fractional==0{return format!("{sign}{whole}");}
+    let digits=format!("{fractional:012}");
+    format!("{sign}{whole}.{}",digits.trim_end_matches('0'))
+}
+fn compare_measurements(before:&FieldEvidence,after:&FieldEvidence)->Option<MeasurementComparison>{
+    let a=measurement(before.value.as_deref()?)?;
+    let b=measurement(after.value.as_deref()?)?;
+    let status=if a.dimension!=b.dimension{"incompatible_dimensions"}
+        else if a.scaled==b.scaled{"numeric_agreement"}else{"numeric_discrepancy"};
+    Some(MeasurementComparison{status,before_dimension:a.dimension,after_dimension:b.dimension,
+        before_normalized:display_measurement(a.scaled),after_normalized:display_measurement(b.scaled),
+        before_unit:a.unit,after_unit:b.unit})
 }
 fn field_label_valid(label:&str)->bool{
     !label.is_empty()&&label.len()<=256&&label.trim()==label&&!label.contains(':')&&!label.chars().any(char::is_control)
@@ -478,8 +541,13 @@ impl ReadSession{
             (None,None,None)=>None,
             _=>return Err(invalid("inconsistent context evidence")),
         };
-        let verdict=field_verdict(&before,&after,context.as_ref());
-        Ok(FieldComparison{field:label.into(),before,after,context,verdict,factual_truth_verified:false,semantic_contradiction_assessed:false})
+        let mut verdict=field_verdict(&before,&after,context.as_ref());
+        // Do not bypass an explicit context gate with equivalent measurements.
+        let measurement=if matches!(verdict,"literal_agreement"|"potential_discrepancy"){
+            compare_measurements(&before,&after)
+        }else{None};
+        if let Some(result)=&measurement{verdict=result.status;}
+        Ok(FieldComparison{field:label.into(),before,after,context,measurement,verdict,factual_truth_verified:false,semantic_contradiction_assessed:false})
     }
     pub fn search(&self,query:&str,limit:usize)->io::Result<Vec<crate::search::Hit>>{
         if limit==0||limit>100{return Err(invalid("invalid search limit"));}
@@ -1535,9 +1603,9 @@ mod private_truth_tests{
         let a=add("Échantillon : 24 élèves.",vec![]);
         let b=add("Échantillon : 42 élèves.",vec![a.clone()]);
         let c=add("Third",vec![a.clone(),b.clone()]);
-        let scoped_a=add("Count: 24\nStudy: cohort A",vec![]);
-        let scoped_b=add("Count: 42\nStudy: cohort A",vec![scoped_a.clone()]);
-        let scoped_c=add("Count: 42\nStudy: cohort B",vec![scoped_a.clone()]);
+        let scoped_a=add("Count: 24\nStudy: cohort A\nDistance: 1 km",vec![]);
+        let scoped_b=add("Count: 42\nStudy: cohort A\nDistance: 1000 m",vec![scoped_a.clone()]);
+        let scoped_c=add("Count: 42\nStudy: cohort B\nDistance: 1000 m",vec![scoped_a.clone()]);
         let path=tmp.path().join("private.nxl");
         let password=b"fixture private truth password";
         create(&root,&path,password).unwrap();
@@ -1570,14 +1638,19 @@ mod private_truth_tests{
         assert_eq!(session.compare_field(&a,&c,"Échantillon").unwrap().verdict,"inconclusive");
         assert!(session.compare_field(&a,&b,"invalid:label").is_err());
         let aligned=session.compare_field_scoped(&scoped_a,&scoped_b,"Count",Some("Study")).unwrap();
-        assert_eq!(aligned.verdict,"potential_discrepancy");
+        assert_eq!(aligned.verdict,"numeric_discrepancy");
         assert_eq!(aligned.context.unwrap().status,"matching");
         let mismatched=session.compare_field_scoped(&scoped_a,&scoped_c,"Count",Some("Study")).unwrap();
         assert_eq!(mismatched.verdict,"context_mismatch");
         assert_eq!(mismatched.context.unwrap().after.value.as_deref(),Some("cohort B"));
         assert_eq!(session.compare_field_scoped(&scoped_a,&scoped_b,"Count",Some("Date")).unwrap().verdict,"context_unavailable");
-        assert_eq!(session.compare_field_scoped(&scoped_a,&scoped_a,"Count",Some("Study")).unwrap().verdict,"literal_agreement");
+        assert_eq!(session.compare_field_scoped(&scoped_a,&scoped_a,"Count",Some("Study")).unwrap().verdict,"numeric_agreement");
         assert!(session.compare_field_scoped(&scoped_a,&scoped_b,"Count",Some("Count")).is_err());
+        let units=session.compare_field_scoped(&scoped_a,&scoped_b,"Distance",Some("Study")).unwrap();
+        assert_eq!(units.verdict,"numeric_agreement");
+        assert_eq!(units.measurement.unwrap().before_normalized,"1000");
+        let gated=session.compare_field_scoped(&scoped_a,&scoped_c,"Distance",Some("Study")).unwrap();
+        assert_eq!(gated.verdict,"context_mismatch");assert!(gated.measurement.is_none());
     }
 
     #[test]
@@ -1608,5 +1681,30 @@ mod private_truth_tests{
         assert_eq!(check(&format!("Count: {}","a".repeat(4096))).status,"invalid_value");
         assert_eq!(check(&"a".repeat(128*1024+1)).status,"text_limit");
         assert_eq!(field_evidence("id","author".into(),None,"Count").status,"not_text");
+    }
+
+    #[test]
+    fn exact_measurements_without_rounding(){
+        fn equivalent(a:&str,b:&str){
+            let a=measurement(a).unwrap();let b=measurement(b).unwrap();
+            assert_eq!(a.dimension,b.dimension);assert_eq!(a.scaled,b.scaled);
+        }
+        equivalent("1 km","1000 m");
+        equivalent("1.250 kg","1250 g");
+        equivalent("0.001 g","1 mg");
+        equivalent("1.5 h","90 min");
+        equivalent("0.001 s","1 ms");
+        equivalent("-0.000000001 mm","-0.000000001 mm");
+        equivalent("+0.0","-0");
+        assert_eq!(display_measurement(measurement("-0.000000001 mm").unwrap().scaled),"-0.000000000001");
+        assert_ne!(measurement("1 m").unwrap().dimension,measurement("1 g").unwrap().dimension);
+        assert_ne!(measurement("1").unwrap().scaled,measurement("1.000000001").unwrap().scaled);
+        for value in ["1,000 m","1e3 m","NaN","1 °C","1 m/s","1kg","1. m","1.1234567890 m","1234567890123456789 m","1 m extra","--1 m"]{
+            assert!(measurement(value).is_none(),"{value}");
+        }
+        assert!(measurement("999999999999999999 h").is_some());
+        let a=field_evidence("a","author".into(),Some("Q: 1 m"),"Q");
+        let b=field_evidence("b","author".into(),Some("Q: 1 g"),"Q");
+        assert_eq!(compare_measurements(&a,&b).unwrap().status,"incompatible_dimensions");
     }
 }

@@ -42,7 +42,7 @@ def run(binary):
                     status,body,headers=req()
                     assert status==200 and "New signed document" in body and headers["Cache-Control"]=="no-store"
                     csrf=re.search(r'name="csrf" value="([0-9a-f]{64})"',body).group(1)
-                    fields={"csrf":csrf,"action":"publish","title":"Private test","text":"Evidence: secret fixture <script>proof</script>\nStudy: trial A","parent":"","source":"","confirm":"yes"}
+                    fields={"csrf":csrf,"action":"publish","title":"Private test","text":"Evidence: secret fixture <script>proof</script>\nStudy: trial A\nDistance: 1 km","parent":"","source":"","confirm":"yes"}
                     before=vault.read_bytes()
                     assert req(fields,site="https://evil.invalid")[0]==403
                     assert req(dict(fields,csrf="bad"))[0]==403
@@ -90,12 +90,12 @@ def run(binary):
                     status,body,_=req({"csrf":csrf,"action":"quote","id":ident,"quote":"nonexistent quote"})
                     assert status==200 and "Exact quotation not found" in body
                     assert req({"csrf":csrf,"action":"quote","id":attachment,"quote":"binary"})[0]==400
-                    status,body,_=req(dict(fields,text="Evidence: revised <script>text</script>\nStudy: trial A",parent=ident,source="source two"))
+                    status,body,_=req(dict(fields,text="Evidence: revised <script>text</script>\nStudy: trial A\nDistance: 1000 m",parent=ident,source="source two"))
                     assert status==200 and "Signed revision published" in body
                     child=re.search(r'name="id" value="([0-9a-f]{64})"',body).group(1)
                     updated=vault.read_bytes()
                     status,body,_=req({"csrf":csrf,"action":"compare","before":ident,"after":child})
-                    assert status==200 and "1 added lines" in body and "1 removed lines" in body and "Direct child" in body
+                    assert status==200 and "2 added lines" in body and "2 removed lines" in body and "Direct child" in body
                     assert "source two" in body and "&lt;script&gt;text&lt;/script&gt;" in body and "<script>" not in body
                     status,body,_=req({"csrf":csrf,"action":"compare","before":ident,"after":attachment})
                     assert status==200 and "attachment_metadata_only" in body
@@ -108,6 +108,10 @@ def run(binary):
                     assert status==200 and "Potential discrepancy" in body and "Context status: matching" in body and "Study: trial A" in body
                     status,body,_=req({"csrf":csrf,"action":"compare_field","before":ident,"after":child,"label":"Evidence","context_label":"Date"})
                     assert status==200 and "declared context unavailable" in body
+                    status,body,_=req({"csrf":csrf,"action":"compare_field","before":ident,"after":child,"label":"Distance","context_label":"Study"})
+                    assert status==200 and "Exact normalized values agree" in body and "1000 m (length)" in body and "Distance: 1 km" in body
+                    status,body,_=req({"csrf":csrf,"action":"compare_field","before":ident,"after":child,"label":"Distance","context_label":"Date"})
+                    assert status==200 and "declared context unavailable" in body and "Exact normalized measurements" not in body
                     assert req({"csrf":csrf,"action":"compare_field","before":ident,"after":child,"label":"Evidence","context_label":"Evidence"})[0]==400
                     status,body,_=req({"csrf":csrf,"action":"compare_field","before":ident,"after":attachment,"label":"Evidence"})
                     assert status==200 and "Inconclusive" in body and "not_text" in body
