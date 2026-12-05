@@ -32,6 +32,11 @@ struct LocalLockState {
         return success
     }
 
+    mutating func lockAll() {
+        authorized.removeAll()
+        pending.removeAll()
+    }
+
     mutating func lock(_ scene: String) {
         authorized.remove(scene)
         pending.removeValue(forKey: scene)

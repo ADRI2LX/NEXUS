@@ -72,6 +72,11 @@ struct LibraryScreen: View {
                 Section("Bibliothèque") {
                     Toggle("Tri alphabétique", isOn: $alphabetical)
                     Button(localAuth ? "Désactiver le verrouillage local" : "Activer Face ID / Touch ID / code") { confirmLocalAuth = true }
+                    if localAuth {
+                        Button {
+                            NotificationCenter.default.post(name: ScenePrivacy.lockRequested, object: nil)
+                        } label: { Label("Verrouiller maintenant", systemImage: "lock.fill") }
+                    }
                     Text(localAuth ? "Authentification requise après passage en arrière-plan." : "Protection optionnelle de l’accès à l’interface. Ne remplace pas le chiffrement.").font(.footnote).foregroundStyle(.secondary)
                     if let library {
                         Label(library.isEncrypted ? "Brouillons actifs chiffrés" : "Stockage standard", systemImage: library.isEncrypted ? "lock.shield" : "externaldrive")

@@ -34,4 +34,29 @@ final class LocalLockStateTests: XCTestCase {
         XCTAssertFalse(state.finish("a", token: token, success: true))
         XCTAssertTrue(state.locked("a"))
     }
+
+    func testGlobalLockRevokesAuthorizedScenesAndPendingRequests() throws {
+        var state = LocalLockState(enabled: true)
+        let a = try XCTUnwrap(state.begin("a"))
+        XCTAssertTrue(state.finish("a", token: a, success: true))
+        let b = try XCTUnwrap(state.begin("b"))
+        state.lockAll()
+        XCTAssertTrue(state.locked("a"))
+        XCTAssertTrue(state.locked("b"))
+        XCTAssertFalse(state.finish("b", token: b, success: true))
+        let fresh = try XCTUnwrap(state.begin("b"))
+        XCTAssertTrue(state.finish("b", token: fresh, success: true))
+        XCTAssertTrue(state.locked("a"))
+    }
+    func testRepeatedGlobalLockIsSafeAndDisabledGateStaysDisabled() throws {
+        var state = LocalLockState(enabled: false)
+        state.lockAll()
+        XCTAssertFalse(state.locked("a"))
+        state.setEnabled(true)
+        let pending = try XCTUnwrap(state.begin("a"))
+        state.lockAll()
+        state.lockAll()
+        XCTAssertFalse(state.finish("a", token: pending, success: true))
+        XCTAssertTrue(state.locked("a"))
+    }
 }

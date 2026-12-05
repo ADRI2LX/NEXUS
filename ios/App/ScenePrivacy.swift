@@ -6,13 +6,37 @@ import LocalAuthentication
 final class ScenePrivacy: NSObject, UIApplicationDelegate {
     static let preference = "nexus.local-auth.enabled.v1"
     static let changed = Notification.Name("NexusLocalAuthPreferenceChanged")
+    static let lockRequested = Notification.Name("NexusLocalAuthLockRequested")
     private final class Shield: UIView {
         let title = UILabel()
         let message = UILabel()
         let button = UIButton(type: .system)
+        // Retain the original accessibility flags, not the underlying views.
+        private final class Entry {
+            weak var view: UIView?
+            let wasHidden: Bool
+            init(_ view: UIView) {
+                self.view = view
+                self.wasHidden = view.accessibilityElementsHidden
+            }
+        }
+        private var entries: [ObjectIdentifier: Entry] = [:]
+        func hideUnderlyingAccessibility(in window: UIWindow) {
+            entries = entries.filter { $0.value.view != nil }
+            for view in window.subviews where view !== self {
+                let key = ObjectIdentifier(view)
+                if entries[key] == nil { entries[key] = Entry(view) }
+                view.accessibilityElementsHidden = true
+            }
+        }
+        func restoreUnderlyingAccessibility() {
+            for entry in entries.values { entry.view?.accessibilityElementsHidden = entry.wasHidden }
+            entries.removeAll()
+        }
     }
     private var gate = LocalLockState(enabled: UserDefaults.standard.bool(forKey: ScenePrivacy.preference))
     private var contexts: [String: LAContext] = [:]
+    private var protectedDataUnavailable = false
 
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
@@ -23,6 +47,9 @@ final class ScenePrivacy: NSObject, UIApplicationDelegate {
         center.addObserver(self, selector: #selector(disconnect(_:)), name: UIScene.didDisconnectNotification, object: nil)
         center.addObserver(self, selector: #selector(windowVisible(_:)), name: UIWindow.didBecomeVisibleNotification, object: nil)
         center.addObserver(self, selector: #selector(preferenceChanged(_:)), name: Self.changed, object: nil)
+        center.addObserver(self, selector: #selector(lockRequested(_:)), name: Self.lockRequested, object: nil)
+        center.addObserver(self, selector: #selector(dataUnavailable(_:)), name: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil)
+        center.addObserver(self, selector: #selector(dataAvailable(_:)), name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
         return true
     }
 
@@ -30,6 +57,9 @@ final class ScenePrivacy: NSObject, UIApplicationDelegate {
 
     private func cover(_ scene: UIWindowScene, interactive: Bool, message: String = "") {
         for window in scene.windows where !window.isHidden {
+            // Resign the app editor's first responder before masking it, so the
+            // hardware/software keyboard does not continue editing behind the cover.
+            window.endEditing(true)
             let shield: Shield
             if let existing = window.subviews.first(where: { $0 is Shield }) as? Shield {
                 shield = existing
@@ -65,6 +95,7 @@ final class ScenePrivacy: NSObject, UIApplicationDelegate {
                 ])
                 window.addSubview(shield)
             }
+            shield.hideUnderlyingAccessibility(in: window)
             shield.message.text = interactive ? (message.isEmpty ? "Espace privé verrouillé" : message) : "Espace privé"
             shield.button.isHidden = !interactive
             shield.button.isEnabled = interactive && contexts[id(scene)] == nil
@@ -73,12 +104,15 @@ final class ScenePrivacy: NSObject, UIApplicationDelegate {
 
     private func reveal(_ scene: UIWindowScene) {
         for window in scene.windows {
-            for view in window.subviews where view is Shield { view.removeFromSuperview() }
+            for case let shield as Shield in window.subviews {
+                shield.restoreUnderlyingAccessibility()
+                shield.removeFromSuperview()
+            }
         }
     }
 
     private func refresh(_ scene: UIWindowScene) {
-        if scene.activationState != .foregroundActive {
+        if protectedDataUnavailable || scene.activationState != .foregroundActive {
             cover(scene, interactive: false)
         } else if gate.locked(id(scene)) {
             cover(scene, interactive: true)
@@ -89,7 +123,7 @@ final class ScenePrivacy: NSObject, UIApplicationDelegate {
 
     private func authenticate(_ scene: UIWindowScene) {
         let name = id(scene)
-        guard scene.activationState == .foregroundActive, gate.locked(name),
+        guard !protectedDataUnavailable, scene.activationState == .foregroundActive, gate.locked(name),
               contexts[name] == nil else { return }
         let context = LAContext()
         var error: NSError?
@@ -104,9 +138,9 @@ final class ScenePrivacy: NSObject, UIApplicationDelegate {
             DispatchQueue.main.async {
                 guard let self, let scene, self.contexts[name] === context else { return }
                 self.contexts.removeValue(forKey: name)
-                let accepted = self.gate.finish(name, token: token, success: success)
+                let accepted = self.gate.finish(name, token: token, success: success && !self.protectedDataUnavailable)
                 if accepted { self.refresh(scene) }
-                else { self.cover(scene, interactive: scene.activationState == .foregroundActive,
+                else { self.cover(scene, interactive: !self.protectedDataUnavailable && scene.activationState == .foregroundActive,
                                   message: "Authentification non confirmée. Réessayez.") }
             }
         }
@@ -136,11 +170,35 @@ final class ScenePrivacy: NSObject, UIApplicationDelegate {
         guard let window = notification.object as? UIWindow, let scene = window.windowScene else { return }
         refresh(scene)
     }
-    @objc private func preferenceChanged(_ notification: Notification) {
-        gate.setEnabled(UserDefaults.standard.bool(forKey: Self.preference))
-        for context in contexts.values { context.invalidate() }
+    private func cancelAllSessions() {
+        gate.lockAll()
+        let previous = Array(contexts.values)
         contexts.removeAll()
+        for context in previous { context.invalidate() }
+    }
+    private func refreshAllScenes() {
         for case let scene as UIWindowScene in UIApplication.shared.connectedScenes { refresh(scene) }
+    }
+    @objc private func lockRequested(_ notification: Notification) {
+        guard gate.enabled else { return }
+        cancelAllSessions()
+        refreshAllScenes()
+    }
+    @objc private func dataUnavailable(_ notification: Notification) {
+        protectedDataUnavailable = true
+        cancelAllSessions()
+        refreshAllScenes()
+    }
+    @objc private func dataAvailable(_ notification: Notification) {
+        protectedDataUnavailable = false
+        refreshAllScenes()
+    }
+    @objc private func preferenceChanged(_ notification: Notification) {
+        let enabled = UserDefaults.standard.bool(forKey: Self.preference)
+        guard enabled != gate.enabled else { return }
+        cancelAllSessions()
+        gate.setEnabled(enabled)
+        refreshAllScenes()
     }
     deinit { NotificationCenter.default.removeObserver(self) }
 }
