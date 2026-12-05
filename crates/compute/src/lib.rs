@@ -1,4 +1,5 @@
 //! Shared bounded computation kernel, independent of storage, network and UI.
+pub mod science;
 use std::io;
 pub const MAX_EXPRESSION_BYTES:usize=16384;
 fn invalid(message:&str)->io::Error{io::Error::new(io::ErrorKind::InvalidData,message)}

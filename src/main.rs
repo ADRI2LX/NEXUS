@@ -48,6 +48,7 @@ fn release_manifest(path:&str)->io::Result<Vec<u8>>{
 fn main()->io::Result<()>{
     let args:Vec<String>=env::args().collect();
     match args.as_slice(){
+        [_,cmd,expression] if cmd=="scientific"=>println!("{}",nexus_compute::science::evaluate(expression)?),
         [_,cmd,file,profile,pin] if cmd=="serve-profile-bundle"||cmd=="serve-confirmed-bundle"=>{
             let mut data=Vec::new();fs::File::open(file)?.take(nexus::knowledge::bundle::MAX_BUNDLE as u64+1).read_to_end(&mut data)?;
             let mut p=Vec::new();fs::File::open(profile)?.take(nexus::knowledge::transfer::MAX_PROFILE as u64+1).read_to_end(&mut p)?;

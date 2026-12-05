@@ -52,6 +52,7 @@ jobs:
       - run: cargo +stable test --all-targets
       - run: cargo +stable test --manifest-path crates/discovery/Cargo.toml
       - run: cargo +stable test --manifest-path crates/knowledge/Cargo.toml
+      - run: cargo +stable test --manifest-path crates/compute/Cargo.toml
       - run: cargo +stable check --all-targets
       - uses: actions/setup-python@v5
         with:

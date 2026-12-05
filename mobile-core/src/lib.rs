@@ -19,6 +19,7 @@ static LIBRARY_LOCK:std::sync::Mutex<()>=std::sync::Mutex::new(());
 fn library_json(input:&[u8])->Option<Vec<u8>>{
     if input.len()>LIBRARY_IO{return None;}
     let r:serde_json::Value=serde_json::from_slice(input).ok()?;
+    if r["action"]=="scientific"{return serde_json::to_vec(&serde_json::json!({"result":nexus_compute::science::evaluate(r["capsule"].as_str()?).ok()?})).ok();}
     let _guard=LIBRARY_LOCK.try_lock().ok()?;
     let base=std::path::Path::new(r["root"].as_str()?);
     if !base.is_absolute(){return None;}

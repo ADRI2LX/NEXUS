@@ -382,7 +382,7 @@ public final class OfflineActivity extends Activity {
     private void updateDialog(){
         LinearLayout panel=column();
         String version;
-        try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){version="0.94.0";}
+        try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){version="0.96.0";}
         final String current=version;
         label(panel,tr("Installed version: ","Version installée : ")+current,16,INK,true);
         label(panel,tr("Verify a signed release manifest with a fingerprint obtained independently. This does not verify or install the APK.","Vérifiez un manifeste signé avec une empreinte obtenue indépendamment. Cela ne vérifie ni n’installe l’APK."),14,MUTED,false);
@@ -443,6 +443,17 @@ public final class OfflineActivity extends Activity {
         });
         dialog.show();
     }
+    private void scientificDialog(){
+        LinearLayout panel=column();
+        label(panel,tr("Exact integer and rational calculations. Examples:","Calculs entiers et rationnels exacts. Exemples :")+"\nfraction 1 3 1 6 +\nlinear 3 2\ngcd 12 18\nlcm 12 18\nmean 1 2 4\nstats 1 4 2 3\npoly 2 3 4 5",14,MUTED,false);
+        EditText expression=field(panel,tr("Scientific expression","Expression scientifique"),"fraction 1 3 1 6 +",4096);
+        TextView result=label(panel,"",18,INK,true);result.setTextIsSelectable(true);
+        button(panel,tr("Calculate offline","Calculer hors ligne"),()->{
+            try{result.setText(new org.json.JSONObject(NativeCompute.library(getFilesDir(),"scientific","",expression.getText().toString())).getString("result"));}
+            catch(Exception e){result.setText(tr("Invalid expression or overflow","Expression invalide ou dépassement"));}
+        });
+        new AlertDialog.Builder(this).setTitle(tr("Exact scientific laboratory","Laboratoire scientifique exact")).setView(panel).setPositiveButton(tr("Close","Fermer"),null).show();
+    }
     private void computeDialog(){
         LinearLayout panel=column();
         label(panel,tr("Enter a reverse Polish expression, e.g. 2 3 +","Notation polonaise inversée, ex. 2 3 +"),14,MUTED,false);
@@ -457,6 +468,7 @@ public final class OfflineActivity extends Activity {
             }catch(IllegalArgumentException e){result.setText(tr("Invalid integer expression or expected value","Expression ou résultat attendu invalide"));}
             catch(IllegalStateException e){result.setText(tr("Native engine unavailable","Moteur natif indisponible"));}
         });
+        button(panel,tr("Scientific calculations","Calculs scientifiques"),this::scientificDialog);
         new AlertDialog.Builder(this).setTitle(tr("NEXUS laboratory","Laboratoire NEXUS")).setView(panel).setPositiveButton(tr("Close","Fermer"),null).show();
     }
     private void importText(){

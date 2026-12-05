@@ -11,6 +11,7 @@ struct ComputeView: View {
                 TextField("Entier attendu",text:$expected)
                 Button("Vérifier hors ligne",action:verify)
             }
+            Section { NavigationLink("Calculs scientifiques exacts") { ScienceView() } }
             Section("Résultat"){Text(result.isEmpty ? "Aucun calcul effectué." : result)}
             Section { Text("Moteur Rust partagé · calcul entier borné, pas une preuve des prémisses.").font(.footnote) }
         }.navigationTitle("Laboratoire")

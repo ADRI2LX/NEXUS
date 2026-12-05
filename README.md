@@ -382,3 +382,6 @@ New NEXBND02 receive mode sends a TLS-authenticated receipt bound to the exact b
 
 ## v0.95: simplified private pairing
 Offline PC helper tools/pair_devices.py creates distinct short-lived server and client profiles with a dedicated CA, IP SAN and separate public fingerprints, without overwriting existing profiles. The generated private keys must be distributed privately. Real loopback TLS test uses the generated profiles and a confirmed save. No embedded certificate generation or QR scanner yet. See docs/mobile-exchange.md.
+
+## v0.96: exact portable scientific laboratory
+Shared Rust calculation kernel supports exact reduced fractions, linear equations, GCD/LCM, mean/median/min/max and polynomial evaluation with checked i128 intermediates and i64 inputs. CLI `nexus scientific 'fraction 1 3 1 6 +'`; native Android/iOS laboratory screens use the same engine. Invalid operands, zero divisors, overflows and oversized requests fail closed. Not a general CAS, floating-point simulator or formal proof system. Tests on every PC CI platform. Versions aligned to 0.96.0.
