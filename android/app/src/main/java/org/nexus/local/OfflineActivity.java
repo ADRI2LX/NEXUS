@@ -13,6 +13,7 @@ import android.content.Context;
 import android.graphics.drawable.GradientDrawable;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.os.Build;
 import android.util.Log;
 import android.os.Bundle;
@@ -35,7 +36,14 @@ public final class OfflineActivity extends Activity {
     private int pad;
     private LinearLayout frame;
     private boolean editing;
-    private static final int BG=0xff0b141b, PANEL=0xff14232e, LINE=0xff2a404a, INK=0xffedf5f6, MUTED=0xffa3b7bf, ACCENT=0xff86e6c6;
+    private int BG,PANEL,LINE,INK,MUTED,ACCENT,ONACCENT,SOFT,AI;
+    private void palette(){
+        boolean dark=(getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        BG=dark?0xff1b201e:0xfff5f3ed; PANEL=dark?0xff242b27:0xfffffefa; LINE=dark?0xff39423b:0xffdddcd2; INK=dark?0xfff0eee5:0xff252c29; MUTED=dark?0xffaab5a9:0xff626b64; ACCENT=dark?0xffa9ceb2:0xff315d4b; ONACCENT=dark?0xff202b22:0xfffffefa; SOFT=dark?0xff303f34:0xffe5ece2; AI=dark?0xffc5b7e8:0xff64558e;
+        getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
+        if(Build.VERSION.SDK_INT>=30&&getWindow().getInsetsController()!=null){int flags=WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;getWindow().getInsetsController().setSystemBarsAppearance(dark?0:flags,flags);}
+        else getWindow().getDecorView().setSystemUiVisibility(dark?0:android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+    }
     private boolean french(){return java.util.Locale.getDefault().getLanguage().equals("fr");}
     private String tr(String en,String fr){return french()?fr:en;}
     private int dp(int n){return (int)(n*getResources().getDisplayMetrics().density+0.5f);}
@@ -43,6 +51,7 @@ public final class OfflineActivity extends Activity {
     private void diagnostic(String action,RuntimeException e){Log.e("NEXUS",action+": "+e.getClass().getSimpleName());}
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);
+        palette();
         store=new DraftStore(this);
         pad=(int)(12*getResources().getDisplayMetrics().density);
         if(saved!=null)pendingExport=saved.getString("export");
@@ -58,7 +67,7 @@ public final class OfflineActivity extends Activity {
         LinearLayout r=new LinearLayout(this);r.setOrientation(LinearLayout.HORIZONTAL);r.setGravity(Gravity.CENTER_VERTICAL);parent.addView(r,new LinearLayout.LayoutParams(-1,-2));return r;
     }
     private LinearLayout card(LinearLayout parent){
-        LinearLayout c=column();c.setPadding(dp(16),dp(14),dp(16),dp(14));c.setBackground(surface(PANEL,18,LINE));
+        LinearLayout c=column();c.setPadding(dp(16),dp(14),dp(16),dp(14));c.setBackground(surface(PANEL,10,LINE));
         LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.setMargins(0,dp(6),0,dp(10));parent.addView(c,p);return c;
     }
     private TextView label(LinearLayout parent,String value,int size,int color,boolean bold){
@@ -67,8 +76,8 @@ public final class OfflineActivity extends Activity {
     }
     private Button action(String value,boolean primary,Runnable click){
         Button b=new Button(this);b.setText(value);b.setTextSize(14);b.setAllCaps(false);b.setTypeface(null,Typeface.BOLD);
-        b.setTextColor(primary?BG:INK);b.setMinHeight(dp(48));b.setMinimumHeight(dp(48));b.setPadding(dp(12),dp(8),dp(12),dp(8));
-        b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x3379dfbe),surface(primary?ACCENT:PANEL,12,primary?0:LINE),null));b.setOnClickListener(v->click.run());return b;
+        b.setTextColor(primary?ONACCENT:INK);b.setMinHeight(dp(48));b.setMinimumHeight(dp(48));b.setPadding(dp(12),dp(8),dp(12),dp(8));
+        b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x227b947f),surface(primary?ACCENT:PANEL,8,primary?0:LINE),null));b.setOnClickListener(v->click.run());return b;
     }
     private void pair(LinearLayout parent,String first,Runnable a,String second,Runnable b){
         LinearLayout r=row(parent);
@@ -96,7 +105,7 @@ public final class OfflineActivity extends Activity {
         lp.setMargins(0,dp(5),0,dp(5));box.addView(b,lp);
     }
     private EditText field(LinearLayout box,String hint,String value,int max){
-        EditText e=new EditText(this);e.setHint(hint);e.setHintTextColor(MUTED);e.setTextColor(INK);e.setTextSize(16);e.setText(value);e.setFilters(new InputFilter[]{new InputFilter.LengthFilter(max)});e.setPadding(dp(14),dp(12),dp(14),dp(12));e.setBackground(surface(PANEL,12,LINE));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(0,dp(6),0,dp(8));box.addView(e,lp);return e;
+        EditText e=new EditText(this);e.setHint(hint);e.setHintTextColor(MUTED);e.setTextColor(INK);e.setTextSize(16);e.setText(value);e.setFilters(new InputFilter[]{new InputFilter.LengthFilter(max)});e.setPadding(dp(14),dp(12),dp(14),dp(12));e.setBackground(surface(PANEL,8,LINE));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(0,dp(6),0,dp(8));box.addView(e,lp);return e;
     }
     private void importText(){
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("text/plain").addCategory(Intent.CATEGORY_OPENABLE);
@@ -104,21 +113,21 @@ public final class OfflineActivity extends Activity {
     }
     private void navigation(){
         LinearLayout nav=new LinearLayout(this);nav.setOrientation(LinearLayout.HORIZONTAL);nav.setPadding(dp(12),dp(8),dp(12),dp(8));nav.setBackgroundColor(PANEL);
-        String[] names={tr("Library","Bibliothèque"),tr("Create","Créer"),tr("Engine","Moteur")};
+        String[] names={tr("Library","Bibliothèque"),tr("Write","Écrire"),tr("Tools","Outils")};
         Runnable[] actions={this::home,()->edit(null),()->startActivity(new Intent(this,MainActivity.class))};
-        for(int i=0;i<3;i++){Button b=action(names[i],i==0,actions[i]);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);p.setMargins(dp(3),0,dp(3),0);nav.addView(b,p);}
+        for(int i=0;i<3;i++){Button b=action(names[i],i==0,actions[i]);if(i==2)b.setTextColor(AI);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);p.setMargins(dp(3),0,dp(3),0);nav.addView(b,p);}
         frame.addView(nav,new LinearLayout.LayoutParams(-1,-2));
     }
     private void home(){
         editing=false;screen();
-        label(root,"N E X U S",23,ACCENT,true);
-        label(root,tr("PERSONAL WORKSPACE","ESPACE PERSONNEL"),11,MUTED,true);
-        LinearLayout hero=card(root);hero.setBackground(surface(0xff16372f,20,0xff386451));
-        label(hero,tr("Your knowledge,","Vos connaissances,"),26,INK,true);
-        label(hero,tr("wherever you go.","partout avec vous."),26,ACCENT,true);
-        label(hero,tr("Offline workspace · private unsigned drafts","Espace hors ligne · brouillons privés non signés"),13,0xffc5dbd2,false);
+        label(root,"Nexus",25,ACCENT,true);
+        label(root,tr("Your personal library","Votre bibliothèque personnelle"),13,MUTED,false);
+        LinearLayout hero=column();hero.setPadding(0,dp(18),0,dp(16));root.addView(hero,new LinearLayout.LayoutParams(-1,-2));
+        TextView headline=label(hero,tr("Keep what matters.","Gardez ce qui compte."),34,INK,false);headline.setTypeface(Typeface.create("serif",Typeface.NORMAL));
+        label(hero,tr("A quiet space for your notes and discoveries.","Un espace pour vos notes et vos découvertes."),15,MUTED,false);
+        label(hero,tr("Offline · private drafts · unsigned","Hors ligne · brouillons privés · non signés"),12,ACCENT,true);
         pair(hero,tr("+ New draft","+ Nouveau"),()->edit(null),tr("Import text","Importer"),this::importText);
-        label(root,tr("Your library","Votre bibliothèque"),20,INK,true);
+        label(root,tr("Documents","Documents"),21,INK,true);
         query=field(root,tr("Search title or content","Rechercher un titre ou contenu"),"",200);query.setSingleLine(true);query.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         query.setOnEditorActionListener((v,id,event)->{if(id==EditorInfo.IME_ACTION_SEARCH){refresh();((InputMethodManager)getSystemService(Context.INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(query.getWindowToken(),0);return true;}return false;});
         button(root,tr("Search","Rechercher"),this::refresh);
@@ -132,16 +141,17 @@ public final class OfflineActivity extends Activity {
             label(results,list.size()+tr(" results · up to 100"," résultats · 100 max."),12,MUTED,true);
             if(list.isEmpty()){
                 LinearLayout empty=card(results);
-                label(empty,tr("A space to build knowledge","Un espace pour vos idées"),19,INK,true);
+                label(empty,tr("Your first page starts here","Votre première page commence ici"),19,INK,false).setTypeface(Typeface.create("serif",Typeface.NORMAL));
                 label(empty,tr("Create or import a draft to get started.","Créez ou importez un document pour commencer."),14,MUTED,false);
             }
             for(DraftStore.Draft d:list){
                 LinearLayout item=card(results);
-                label(item,tr("LOCAL DRAFT","BROUILLON LOCAL"),11,ACCENT,true);
+                label(item,tr("Draft · stored on this device","Brouillon · sur cet appareil"),12,MUTED,false);
                 label(item,d.title,18,INK,true);
                 String snippet=d.text.replaceAll("\\s+"," ").trim();if(snippet.length()>140)snippet=snippet.substring(0,140)+"…";
                 label(item,snippet,14,MUTED,false);
-                button(item,tr("Open document","Ouvrir le document"),()->edit(d));
+                item.setContentDescription(d.title);item.setClickable(true);item.setFocusable(true);item.setOnClickListener(v->edit(d));
+                label(item,tr("Read or edit →","Lire ou modifier →"),13,ACCENT,true);
             }
         }catch(RuntimeException e){
             diagnostic("Read drafts",e);LinearLayout error=card(results);
@@ -151,10 +161,10 @@ public final class OfflineActivity extends Activity {
     }
     private void edit(DraftStore.Draft draft){edit(draft,"");}
     private void edit(DraftStore.Draft draft,String imported){
-        editing=true;screen();label(root,"N E X U S  /  "+tr("EDITOR","ÉDITEUR"),12,ACCENT,true);label(root,draft==null?tr("New draft","Nouveau document"):tr("Edit draft","Modifier le document"),26,INK,true);label(root,tr("Private local draft · not digitally signed","Brouillon local privé · non signé"),13,MUTED,false);
+        editing=true;screen();label(root,"Nexus / "+tr("Editor","Éditeur"),13,ACCENT,true);label(root,draft==null?tr("New draft","Nouveau document"):tr("Edit draft","Modifier le document"),26,INK,true);label(root,tr("Private local draft · not digitally signed","Brouillon local privé · non signé"),13,MUTED,false);
         EditText title=field(root,tr("Title","Titre"),draft==null?"":draft.title,DraftRules.MAX_TITLE);title.setSingleLine(true);
         EditText body=field(root,tr("Knowledge text","Contenu"),draft==null?imported:draft.text,DraftRules.MAX_TEXT);
-        body.setMinLines(8);body.setGravity(android.view.Gravity.TOP);
+        body.setMinLines(10);body.setGravity(android.view.Gravity.TOP);body.setLineSpacing(dp(4),1.1f);
         root.addView(action(tr("Save draft","Enregistrer"),true,()->{
             try{store.save(draft==null?0:draft.id,title.getText().toString(),body.getText().toString());home();}
             catch(RuntimeException e){diagnostic("Save draft",e);Toast.makeText(this,tr("Unable to save","Enregistrement impossible")+" ("+e.getClass().getSimpleName()+")",Toast.LENGTH_LONG).show();}
