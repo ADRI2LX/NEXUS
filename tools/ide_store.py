@@ -10,6 +10,7 @@ ID=re.compile(r"[0-9a-f]{32}")
 MAX_TEXT=128*1024
 MAX_PROJECTS=100
 MAX_DOCUMENTS=2000
+MAX_HISTORY=50
 class Conflict(ValueError):pass
 
 def ident(value):
@@ -39,6 +40,8 @@ class Store:
             db.execute("CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,name TEXT NOT NULL,archived INTEGER NOT NULL DEFAULT 0)")
             db.execute("CREATE TABLE IF NOT EXISTS documents(id TEXT PRIMARY KEY,project TEXT NOT NULL REFERENCES projects(id),title TEXT NOT NULL,body TEXT NOT NULL,version INTEGER NOT NULL DEFAULT 1,updated TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,archived INTEGER NOT NULL DEFAULT 0)")
             db.execute("CREATE INDEX IF NOT EXISTS document_project ON documents(project,archived,updated)")
+            db.execute("CREATE TABLE IF NOT EXISTS document_history(document TEXT NOT NULL REFERENCES documents(id),version INTEGER NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,updated TEXT NOT NULL,archived INTEGER NOT NULL,PRIMARY KEY(document,version))")
+            db.execute("INSERT OR IGNORE INTO document_history SELECT id,version,title,body,updated,archived FROM documents")
     @contextmanager
     def connection(self):
         db=sqlite3.connect(self.path,timeout=5)
@@ -52,6 +55,25 @@ class Store:
         except BaseException:
             db.rollback();raise
         finally:db.close()
+    def snapshot(self,db,key):
+        db.execute("INSERT INTO document_history SELECT id,version,title,body,updated,archived FROM documents WHERE id=?",(key,))
+        db.execute("DELETE FROM document_history WHERE document=? AND version NOT IN (SELECT version FROM document_history WHERE document=? ORDER BY version DESC LIMIT ?)",(key,key,MAX_HISTORY))
+    def history(self,key):
+        with self.connection() as db:
+            return [dict(r) for r in db.execute("SELECT version,title,updated,archived FROM document_history WHERE document=? ORDER BY version DESC",(ident(key),))]
+    def revision(self,key,version):
+        if type(version) is not int or version<1:raise ValueError("invalid version")
+        with self.connection() as db:
+            row=db.execute("SELECT * FROM document_history WHERE document=? AND version=?",(ident(key),version)).fetchone()
+            if row is None:raise ValueError("revision unavailable")
+            return dict(row)
+    def restore_revision(self,key,current,previous):
+        if type(current) is not int or type(previous) is not int or current<1 or previous<1:raise ValueError("invalid version")
+        with self.connection() as db:
+            row=db.execute("SELECT title,body FROM document_history WHERE document=? AND version=?",(ident(key),previous)).fetchone()
+            if row is None:raise ValueError("revision unavailable")
+            if db.execute("UPDATE documents SET title=?,body=?,version=version+1,updated=CURRENT_TIMESTAMP WHERE id=? AND version=? AND archived=0",(row["title"],row["body"],key,current)).rowcount!=1:raise Conflict("Document changed or archived; reopen before restoring")
+            self.snapshot(db,key)
     def projects(self):
         with self.connection() as db:
             return [dict(r) for r in db.execute("SELECT p.id,p.name,p.archived,count(d.id) AS documents FROM projects p LEFT JOIN documents d ON p.id=d.project AND d.archived=0 GROUP BY p.id ORDER BY p.archived,p.name COLLATE NOCASE,p.id")]
@@ -86,8 +108,10 @@ class Store:
                 if type(version) is not int or version<1:raise ValueError("invalid version")
                 changed=db.execute("UPDATE documents SET title=?,body=?,version=version+1,updated=CURRENT_TIMESTAMP WHERE id=? AND project=? AND version=? AND archived=0",(title,body,ident(key),project,version)).rowcount
                 if changed!=1:raise Conflict("Document changed in another tab; reopen before saving")
+            self.snapshot(db,key)
             return key
     def archive(self,key,version,archived):
         if type(version) is not int or version<1 or type(archived) is not bool:raise ValueError("invalid version")
         with self.connection() as db:
             if db.execute("UPDATE documents SET archived=?,version=version+1,updated=CURRENT_TIMESTAMP WHERE id=? AND version=? AND archived<>?",(int(archived),ident(key),version,int(archived))).rowcount!=1:raise Conflict("Document changed; reopen before editing")
+            self.snapshot(db,key)
