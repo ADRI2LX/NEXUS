@@ -17,6 +17,7 @@ if not getattr(sys,"frozen",False):
     sys.path.insert(0,str(ROOT/"tools"))
 import hub
 import workspace_backup
+import workspace_vault
 from ide_store import Store
 from resources import resource
 
@@ -60,6 +61,8 @@ def main():
     p.add_argument("--self-test",action="store_true")
     p.add_argument("--publish-key",type=pathlib.Path)
     p.add_argument("--workspace-db",type=pathlib.Path)
+    p.add_argument("--workspace-vault",type=pathlib.Path,help="experimental encrypted workspace file")
+    p.add_argument("--create-vault",action="store_true",help="create a new encrypted vault, optionally from --workspace-db; does not start server")
     p.add_argument("--workspace-backup",choices=("create","restore","verify"),help="terminal-only encrypted workspace maintenance; does not start the server")
     p.add_argument("--backup-file",type=pathlib.Path,help="encrypted workspace backup file")
     p.add_argument("--peer-registry",type=pathlib.Path)
@@ -72,6 +75,8 @@ def main():
     a=p.parse_args()
     if a.port!=0 and not 1024<=a.port<=65535:p.error("invalid port")
     binary=a.binary.resolve(strict=True)
+    if a.create_vault and not a.workspace_vault:p.error("--create-vault requires --workspace-vault")
+    if a.workspace_vault and (a.workspace_backup or a.self_test or (a.workspace_db and not a.create_vault)):p.error("incompatible workspace vault options")
     if a.self_test and a.workspace_backup:p.error("self-test and workspace maintenance are mutually exclusive")
     if bool(a.workspace_backup)!=bool(a.backup_file):p.error("--workspace-backup and --backup-file must be paired")
     if a.workspace_backup:
@@ -85,8 +90,18 @@ def main():
             p.exit(1,f"Workspace maintenance failed: {error}\n")
         print(json.dumps(result,indent=2));return
     if a.self_test:return self_test(binary)
+    vault=None
+    if a.workspace_vault:
+        try:
+            password=workspace_vault.prompt(confirm=a.create_vault)
+            if a.create_vault:
+                workspace_vault.Vault.create(binary,a.workspace_vault,a.library,password,source=a.workspace_db)
+                print("Encrypted workspace created; original database unchanged.");return
+            vault=workspace_vault.Vault(binary,a.workspace_vault,a.library,password)
+        except (OSError,ValueError,sqlite3.Error,subprocess.SubprocessError,Warning) as error:
+            p.exit(1,f"Workspace vault rejected: {error}\n")
     a.library.mkdir(parents=True,exist_ok=True)
-    with HTTPServer(("127.0.0.1",a.port),hub.make_handler(binary,a.library.resolve(),model=a.model,model_registry=a.model_registry,embedding_index=a.embedding_index,embedding_model=a.embedding_model,publish_key=a.publish_key,trust_policy=a.trust_policy,trusted_only=a.trusted_only,workspace_db=a.workspace_db,peer_registry=a.peer_registry)) as server:
+    with HTTPServer(("127.0.0.1",a.port),hub.make_handler(binary,a.library.resolve(),model=a.model,model_registry=a.model_registry,embedding_index=a.embedding_index,embedding_model=a.embedding_model,publish_key=a.publish_key,trust_policy=a.trust_policy,trusted_only=a.trusted_only,workspace_db=a.workspace_db,peer_registry=a.peer_registry,workspace_store=vault)) as server:
         url=f"http://127.0.0.1:{server.server_port}/"
         print("NEXUS Desktop | "+url+" | Ctrl+C to stop",flush=True)
         if not a.no_browser:webbrowser.open(url)

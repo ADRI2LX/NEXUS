@@ -34,6 +34,26 @@ pub fn interactive(source:&Path,target:&Path,encrypt:bool)->io::Result<()>{
         encrypt_file(source,target,pass.as_bytes())
     }else{decrypt_file(source,target,pass.as_bytes())}
 }
+/// Private subprocess protocol: 4-byte big-endian password length, password,
+/// then bounded payload until EOF. Binary output only; never log secrets.
+pub fn pipe(encrypt:bool)->io::Result<()>{
+    let mut input=io::stdin().lock();
+    let mut header=[0u8;4];
+    input.read_exact(&mut header)?;
+    let length=u32::from_be_bytes(header) as usize;
+    if !(12..=1024).contains(&length){return Err(invalid("invalid passphrase length"));}
+    let mut pass=Zeroizing::new(vec![0u8;length]);
+    input.read_exact(&mut *pass)?;
+    let limit=if encrypt{MAX_BYTES}else{MAX_ENVELOPE_BYTES};
+    let mut payload=Zeroizing::new(Vec::new());
+    input.take(limit as u64+1).read_to_end(&mut *payload)?;
+    if payload.len()>limit{return Err(invalid("vault payload exceeds limit"));}
+    let mut output=io::stdout().lock();
+    if encrypt{output.write_all(&seal(&payload,&pass)?)?;}
+    else{output.write_all(&open(&payload,&pass)?)?;}
+    output.flush()
+}
+
 #[cfg(test)]
 mod tests{
     use super::*;

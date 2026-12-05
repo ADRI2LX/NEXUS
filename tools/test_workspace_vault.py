@@ -1,0 +1,79 @@
+"""Real SQLite persistence tests with a mock cryptographic process boundary."""
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+from ide_store import Store
+import workspace_vault as vault
+
+
+class VaultTests(unittest.TestCase):
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.root = Path(t.name)
+        self.binary = self.root / "engine"
+        self.binary.touch()
+        self.path = self.root / "workspace.nxv"
+        self.library = self.root / "library"
+        self.password = b"test password only"
+        # Reversible fake transport, NOT encryption. Real Rust tested separately.
+        def fake(binary, password, data, encrypt):
+            if encrypt:
+                return b"mock:" + data
+            if not data.startswith(b"mock:"):
+                raise ValueError("authentication failed")
+            return data[5:]
+        p = patch.object(vault, "crypt", side_effect=fake)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def create(self, source=None):
+        return vault.Vault.create(self.binary, self.path, self.library, self.password, source)
+
+    def test_create_save_reopen_history(self):
+        store = self.create()
+        project = store.create_project("Science")
+        key = store.save(project, "First", "proof")
+        store.save(project, "Second", "evidence", key, 1)
+        reopened = vault.Vault(self.binary, self.path, self.library, self.password)
+        self.assertEqual(reopened.read(key)["body"], "evidence")
+        self.assertEqual(reopened.revision(key, 1)["body"], "proof")
+        self.assertEqual(set(p.name for p in self.root.iterdir()), {"engine", "workspace.nxv"})
+
+    def test_migration_keeps_original(self):
+        source = self.root / "source.db"
+        store = Store(source, self.library)
+        key = store.save(store.create_project("Science"), "Title", "original")
+        original = source.read_bytes()
+        target = self.create(source)
+        self.assertEqual(target.read(key)["body"], "original")
+        self.assertEqual(source.read_bytes(), original)
+
+    def test_failed_save_keeps_previous_ciphertext(self):
+        store = self.create()
+        project = store.create_project("Science")
+        original = self.path.read_bytes()
+        with patch.object(vault, "publish", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                store.save(project, "Title", "not saved")
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertEqual(store.documents(project), [])
+
+    def test_no_overwrite_and_lock(self):
+        store = self.create()
+        original = self.path.read_bytes()
+        with self.assertRaises(FileExistsError):
+            self.create()
+        with vault.locked(self.path):
+            with self.assertRaises(FileExistsError):
+                store.projects()
+        self.assertEqual(self.path.read_bytes(), original)
+
+    def test_wrong_library_and_damaged_envelope(self):
+        self.create()
+        with self.assertRaises(ValueError):
+            vault.Vault(self.binary, self.path, self.root / "other", self.password)
+        self.path.write_bytes(b"damaged")
+        with self.assertRaises(ValueError):
+            vault.Vault(self.binary, self.path, self.library, self.password)

@@ -233,6 +233,8 @@ fn main()->io::Result<()>{
             json(&report)?;
             if !report.matches{return Err(err("experiment mismatch"));}
         },
+        [_,cmd] if cmd=="seal-workspace-pipe"=>nexus::backup::pipe(true)?,
+        [_,cmd] if cmd=="open-workspace-pipe"=>nexus::backup::pipe(false)?,
         [_,cmd,input,output] if cmd=="encrypt-backup"=>nexus::backup::interactive(Path::new(input),Path::new(output),true)?,
         [_,cmd,input,output] if cmd=="decrypt-backup"=>nexus::backup::interactive(Path::new(input),Path::new(output),false)?,
         [_,cmd,root,file] if cmd=="add-large"=>println!("{}",nexus::chunks::store_file(Path::new(root),Path::new(file))?),

@@ -56,3 +56,15 @@ On POSIX, the database and existing SQLite sidecars must be regular files owned 
 
 ### Stronger workspace and recovery validation
 Every workspace transaction checks the known SQLite schema definitions, format markers and library association before operating. Known legacy databases created by NEXUS can still migrate; differently formatted or customized schemas are deliberately rejected, even when table names match. SQLite internal reserved objects are excluded using a literal underscore prefix, not a wildcard. The backup verifier also checks record bounds, ID formats, text size and type, valid archived flags and revision ranges/retention. These checks detect malformed workspaces; they do not authenticate an active plaintext database or replace encryption, OS access control or an independent audit.
+
+
+## Experimental encrypted workspace vault (opt-in)
+From a terminal in the portable distribution:
+
+    Nexus.exe --create-vault --workspace-vault workspace.nxv --library library
+    Nexus.exe --create-vault --workspace-vault migrated.nxv --workspace-db workspace.db --library library
+    Nexus.exe --workspace-vault migrated.nxv --library library
+
+Use ./Nexus on Linux/macOS. Creation never overwrites a vault or modifies the source database. Migration requires an already recognized current workspace and a standalone rollback-mode snapshot (unsupported WAL-header snapshots fail closed; close the source first). The same library path is required. The existing Argon2id/XChaCha20-Poly1305 engine receives bounded binary input over a private subprocess pipe, not command arguments, environment or HTTP. SQLite opens the decrypted snapshot in memory; successful mutations atomically replace the encrypted file, and failed encryption/publication preserves the previous version. No plaintext SQLite file is created by this mode. The signed library, models, keys and other client data remain outside this vault.
+
+This is experimental, not a SQLCipher page-level backend. Whole-database decrypt/encrypt (64 MiB bound) on each operation is costly. One cooperating process/transaction at a time; a crash may leave a .lock file. Only remove that lock manually after confirming no process is using the vault. Use trusted directories, an independently trusted engine, OS disk encryption and backups. Python cannot reliably zeroize passphrases or plaintext; swap, crash dumps, privileged processes and rollback of old authenticated ciphertext are outside the threat model. No guarantee of power-loss durability or secure erasure. The source database remains plaintext after migration. Unit tests mock the crypto process boundary; real crypto and packaged acceptance still need verification. This mode is not yet offered on mobile or in the source web launcher.

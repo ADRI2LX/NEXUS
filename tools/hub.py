@@ -46,12 +46,13 @@ def document_html(doc):
     parents="".join('<li><a href="/document?id='+esc(parent)+'">'+esc(parent)+'</a></li>' for parent in doc["parents"] if len(parent)==64 and all(c in "0123456789abcdef" for c in parent))
     return '<p><a href="/">Back</a></p>'+heading+body+"<h3>Declared sources</h3><ul>"+sources+"</ul><h3>Parent revisions</h3><ul>"+parents+"</ul>"
 
-def make_handler(binary, library, model=None, model_registry=None, embedding_index=None, embedding_model=None, publish_key=None, trust_policy=None, trusted_only=False, workspace_db=None, peer_registry=None):
+def make_handler(binary, library, model=None, model_registry=None, embedding_index=None, embedding_model=None, publish_key=None, trust_policy=None, trusted_only=False, workspace_db=None, peer_registry=None, workspace_store=None):
     if peer_registry is not None:
         peer_registry=pathlib.Path(peer_registry).absolute()
         if peer_registry.is_symlink() or not peer_registry.is_file() or peer_registry.resolve().is_relative_to(pathlib.Path(library).resolve()):raise ValueError("peer registry must be a private regular file outside the library")
         peer_registry=peer_registry.resolve()
-    ide=ide_store.Store(workspace_db,library) if workspace_db else None
+    if workspace_store is not None and workspace_db is not None:raise ValueError("choose one workspace storage mode")
+    ide=workspace_store if workspace_store is not None else (ide_store.Store(workspace_db,library) if workspace_db else None)
     if trusted_only and trust_policy is None:raise ValueError("trusted-only requires policy")
     signing_key=publishing.key_path(publish_key,library) if publish_key else None
     csrf=secrets.token_hex(32)
