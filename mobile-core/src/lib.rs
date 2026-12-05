@@ -14,7 +14,7 @@ pub unsafe extern "C" fn nexus_compute_evaluate(input:*const u8,len:usize,output
     match result{Ok(Some(v))=>{unsafe{output.write(v)};0},Ok(None)=>1,Err(_)=>2}
 }
 const MAX_SCAN_OUTPUT:usize=32768;
-const LIBRARY_IO:usize=2*1024*1024;
+const LIBRARY_IO:usize=4*1024*1024;
 fn library_json(input:&[u8])->Option<Vec<u8>>{
     if input.len()>LIBRARY_IO{return None;}
     let r:serde_json::Value=serde_json::from_slice(input).ok()?;
@@ -26,6 +26,8 @@ fn library_json(input:&[u8])->Option<Vec<u8>>{
         "list"=>serde_json::to_value(store.list().ok()?).ok()?,
         "read"=>serde_json::to_value(store.read(r["id"].as_str()?).ok()?).ok()?,
         "import"=>serde_json::json!({"id":store.import(r["capsule"].as_str()?.as_bytes()).ok()?}),
+        "import-bundle"=>serde_json::to_value(store.import_bundle(r["capsule"].as_str()?.as_bytes()).ok()?).ok()?,
+        "export-bundle"=>return store.export_bundle(r["id"].as_str().filter(|s|!s.is_empty())).ok(),
         _=>return None
     };
     let data=serde_json::to_vec(&result).ok()?;

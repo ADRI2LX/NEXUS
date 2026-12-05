@@ -48,6 +48,45 @@ fn release_manifest(path:&str)->io::Result<Vec<u8>>{
 fn main()->io::Result<()>{
     let args:Vec<String>=env::args().collect();
     match args.as_slice(){
+        [_,cmd,root,out,ids @ ..] if cmd=="export-text-bundle"=>{
+            use std::io::Write;
+            let h=history(root)?;
+            let mut selected=std::collections::BTreeSet::new();
+            for id in ids{selected.insert(id.clone());selected.extend(h.ancestors(id)?);if selected.len()>nexus::knowledge::bundle::MAX_ENTRIES{return Err(err("too many ancestors"));}}
+            let mut capsules=Vec::new();let mut total=0;
+            for id in selected{
+                let signed=h.read(&id)?;
+                let text=String::from_utf8(nexus::get(&h.objects,&signed.revision.object)?).map_err(io::Error::other)?;
+                total+=text.len();if total>nexus::knowledge::bundle::MAX_BUNDLE{return Err(err("bundle too large"));}
+                capsules.push(nexus::knowledge::Capsule{format:"nexus-text-capsule-v1".into(),id,signed,text});
+            }
+            let data=nexus::knowledge::bundle::Bundle{format:"nexus-text-bundle-v1".into(),capsules}.encode()?;
+            let path=Path::new(out);let parent=fs::canonicalize(path.parent().filter(|p|!p.as_os_str().is_empty()).unwrap_or(Path::new(".")))?;
+            if parent.starts_with(fs::canonicalize(root)?){return Err(err("export outside library"));}
+            let mut tmp=tempfile::NamedTempFile::new_in(parent)?;tmp.write_all(&data)?;tmp.as_file().sync_all()?;tmp.persist_noclobber(path).map_err(|e|e.error)?;
+        },
+        [_,cmd,file] if cmd=="inspect-text-bundle"=>{
+            let mut data=Vec::new();fs::File::open(file)?.take(nexus::knowledge::bundle::MAX_BUNDLE as u64+1).read_to_end(&mut data)?;
+            json(&nexus::knowledge::bundle::Bundle::parse(&data)?.validate()?)?;
+        },
+        [_,cmd,root,file] if cmd=="import-text-bundle"=>{
+            let mut data=Vec::new();fs::File::open(file)?.take(nexus::knowledge::bundle::MAX_BUNDLE as u64+1).read_to_end(&mut data)?;
+            let b=nexus::knowledge::bundle::Bundle::parse(&data)?;
+            if !b.validate()?.ancestry_complete{return Err(err("complete ancestry required for desktop history import"));}
+            let tmp=tempfile::tempdir()?;let stage=history(tmp.path().to_str().ok_or_else(||err("invalid temporary path"))?)?;
+            let mut pending=b.capsules;
+            while !pending.is_empty(){
+                let mut next=Vec::new();let before=pending.len();
+                for c in pending{
+                    if c.signed.revision.parents.iter().all(|p|stage.read(p).is_ok()){
+                        nexus::put(&stage.objects,c.text.as_bytes())?;stage.append(&c.signed)?;
+                    }else{next.push(c);}
+                }
+                if next.len()==before{return Err(err("missing ancestors"));}
+                pending=next;
+            }
+            println!("Imported {} revisions",history(root)?.import(&stage)?);
+        },
         [_,cmd,key,version,platform,artifact,out] if cmd=="sign-update"=>{
             use std::io::Write;
             let path=Path::new(artifact);let (bytes,blake3)=release_digest(path)?;

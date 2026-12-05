@@ -59,6 +59,29 @@ impl Store{
         }
         Ok(d.id)
     }
+    pub fn export_bundle(&self,selected:Option<&str>)->io::Result<Vec<u8>>{
+        let ids=match selected{Some(id)=>{self.read(id)?;vec![id.to_owned()]},None=>self.ids()?};
+        let mut capsules=Vec::new();let mut total=0;
+        for id in ids{
+            let data=read(&self.root.join(format!("{id}.json")))?;
+            let c:super::Capsule=serde_json::from_slice(&data).map_err(io::Error::other)?;
+            if c.id!=id||!c.verify(){return Err(invalid("invalid capsule"));}
+            total+=data.len();if total>super::bundle::MAX_BUNDLE{return Err(invalid("select fewer documents"));}
+            capsules.push(c);
+        }
+        super::bundle::Bundle{format:"nexus-text-bundle-v1".into(),capsules}.encode()
+    }
+    pub fn import_bundle(&self,data:&[u8])->io::Result<super::bundle::Report>{
+        let b=super::bundle::Bundle::parse(data)?;
+        let report=b.validate()?;
+        let existing=self.ids()?.into_iter().collect::<std::collections::BTreeSet<_>>();
+        let new=b.capsules.iter().filter(|c|!existing.contains(&c.id)).count();
+        if existing.len()+new>MAX_DOCS{return Err(invalid("library full"));}
+        // Validate existing duplicates before any write. I/O errors may leave partial progress.
+        for c in &b.capsules{if existing.contains(&c.id){self.read(&c.id)?;}}
+        for c in &b.capsules{self.import(&serde_json::to_vec(c).map_err(io::Error::other)?)?;}
+        Ok(report)
+    }
     /// Keep the legacy file until the user explicitly removes it. Repeated migration is harmless.
     pub fn migrate(&self,legacy:&Path)->io::Result<()>{
         match fs::symlink_metadata(legacy){
@@ -83,6 +106,11 @@ mod tests{
         fs::write(&legacy,capsule("Éducation")).unwrap();
         let store=Store::open(&root).unwrap();store.migrate(&legacy).unwrap();store.migrate(&legacy).unwrap();
         let second=store.import(&capsule("Maji")).unwrap();assert_eq!(store.import(&capsule("Maji")).unwrap(),second);
+        let batch=store.export_bundle(None).unwrap();
+        let other=Store::open(&t.path().join("other")).unwrap();
+        assert_eq!(other.import_bundle(&batch).unwrap().documents,2);
+        other.import_bundle(&batch).unwrap();assert_eq!(other.list().unwrap().len(),2);
+        assert!(other.import_bundle(b"invalid").is_err());assert_eq!(other.list().unwrap().len(),2);
         assert!(legacy.exists());assert_eq!(Store::open(&root).unwrap().list().unwrap().len(),2);
         assert_eq!(store.read(&second).unwrap().text,"Maji");assert!(store.read("../secret").is_err());
         assert!(store.import(b"invalid").is_err());assert_eq!(store.list().unwrap().len(),2);
