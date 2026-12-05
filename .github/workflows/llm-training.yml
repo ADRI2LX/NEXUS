@@ -29,18 +29,18 @@ jobs:
         run: |
           python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
           python -m pip install -r requirements-llm.txt
-      - name: Retrieve exact phase1 training artifact
+      - name: Retrieve exact phase2 training artifact
         uses: actions/download-artifact@v4
         with:
-          name: nexus-llm-pilot
-          run-id: 47530605835
+          name: nexus-llm-phase2
+          run-id: 47531231437
           github-token: ${{ github.token }}
-          path: phase1-results
+          path: phase2-results
       - name: Continue verified LoRA training and compare structured benchmark
-        run: python tools/train_llm.py --output llm-results --epochs 1 --device cpu --resume-adapter phase1-results/adapter --phase2
+        run: python tools/train_llm.py --output llm-results --epochs 2 --device cpu --resume-adapter phase2-results/adapter --phase3
       - name: Upload candidate adapter and evaluation
         uses: actions/upload-artifact@v4
         with:
-          name: nexus-llm-phase2
+          name: nexus-llm-phase3
           path: llm-results/
           retention-days: 30

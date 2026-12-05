@@ -25,7 +25,7 @@ def load(path):
         keys.add(key)
     return rows,keys,hashlib.sha256(data).hexdigest()
 
-def run(data,out,epochs,device,resume=None,phase2=False):
+def run(data,out,epochs,device,resume=None,phase2=False,phase3=False):
     import torch
     import transformers
     import peft
@@ -35,14 +35,21 @@ def run(data,out,epochs,device,resume=None,phase2=False):
     if device=="cuda" and not torch.cuda.is_available():raise RuntimeError("CUDA unavailable")
     out=Path(out)
     out.mkdir(parents=True,exist_ok=False)
-    if phase2 and resume is None:raise ValueError("phase2 requires verified phase1 adapter")
-    loaded=[load(Path(data)/(s+".jsonl")) for s in (("phase2-train","phase2-validation","heldout") if phase2 else ("train","validation","heldout"))]
+    if phase2 and phase3:raise ValueError("choose one phase")
+    if (phase2 or phase3) and resume is None:raise ValueError("verified predecessor adapter required")
+    split=("phase3-train","phase3-validation","heldout") if phase3 else ("phase2-train","phase2-validation","heldout") if phase2 else ("train","validation","heldout")
+    loaded=[load(Path(data)/(s+".jsonl")) for s in split]
     import llm_benchmark
-    bench=None
-    if phase2:
+    bench=None;regression=None
+    if phase2 or phase3:
         old_validation=load(Path(data)/"validation.jsonl")
         excluded=set.union(*(entry[1] for entry in loaded),old_validation[1])
-        bench=llm_benchmark.load(Path(data)/"phase2-benchmark.jsonl",excluded)
+        if phase3:
+            previous_validation=load(Path(data)/"phase2-validation.jsonl")
+            excluded.update(previous_validation[1])
+            regression=llm_benchmark.load(Path(data)/"phase2-benchmark.jsonl",excluded)
+            excluded.update(llm_benchmark.normalized(c["question"]) for c in regression[0])
+        bench=llm_benchmark.load(Path(data)/("phase3-benchmark.jsonl" if phase3 else "phase2-benchmark.jsonl"),excluded)
     if any(loaded[i][1]&loaded[j][1] for i,j in ((0,1),(0,2),(1,2))):raise ValueError("overlap between splits")
     random.seed(42);torch.manual_seed(42)
     torch.set_num_threads(2)
@@ -52,10 +59,10 @@ def run(data,out,epochs,device,resume=None,phase2=False):
     if resume is not None:
         resume=Path(resume)
         expected={"adapter_config.json":"95e8da28e7149e15fe956f9a0a26fe6a7255522a7c9a90273af3df10c2e299fd",
-                  "adapter_model.safetensors":"5044dbe517f391ec8b508927cfdc80f1d330caa90c2b42a99aed3215cf3cac10"}
+                  "adapter_model.safetensors":"68d7cf54098f95ef67353a4bf0190167a2aba45105627317ab1dcab23888a68c" if phase3 else "5044dbe517f391ec8b508927cfdc80f1d330caa90c2b42a99aed3215cf3cac10"}
         for name,digest in expected.items():
             path=resume/name
-            if not path.is_file() or path.stat().st_size>32*1024*1024 or hashlib.sha256(path.read_bytes()).hexdigest()!=digest:raise ValueError("phase1 adapter integrity failure")
+            if not path.is_file() or path.stat().st_size>32*1024*1024 or hashlib.sha256(path.read_bytes()).hexdigest()!=digest:raise ValueError("predecessor adapter integrity failure")
         model=PeftModel.from_pretrained(base,resume,is_trainable=True,local_files_only=True).to(device)
     else:model=get_peft_model(base,LoraConfig(r=8,lora_alpha=16,lora_dropout=0.0,target_modules=["q_proj","v_proj"],task_type="CAUSAL_LM"))
     trainable=sum(p.numel() for p in model.parameters() if p.requires_grad)
@@ -98,6 +105,7 @@ def run(data,out,epochs,device,resume=None,phase2=False):
             return tok.decode(output[0,ids.shape[1]:],skip_special_tokens=True)
     before={"validation":evaluate(encoded[1]),"heldout":evaluate(encoded[2])}
     if bench:before["structured_benchmark"]=llm_benchmark.evaluate(bench[0],generate_structured)
+    if regression:before["prior_benchmark_regression"]=llm_benchmark.evaluate(regression[0],generate_structured)
     optimizer=torch.optim.AdamW([p for p in model.parameters() if p.requires_grad],lr=1e-4,weight_decay=0.01)
     trace=[];started=time.monotonic()
     for epoch in range(epochs):
@@ -114,6 +122,7 @@ def run(data,out,epochs,device,resume=None,phase2=False):
             trace.append(float(loss.item()))
     after={"validation":evaluate(encoded[1]),"heldout":evaluate(encoded[2])}
     if bench:after["structured_benchmark"]=llm_benchmark.evaluate(bench[0],generate_structured)
+    if regression:after["prior_benchmark_regression"]=llm_benchmark.evaluate(regression[0],generate_structured)
     generations=generate_examples()
     model.save_pretrained(out/"adapter",safe_serialization=True)
     tok.save_pretrained(out/"tokenizer")
@@ -124,7 +133,7 @@ def run(data,out,epochs,device,resume=None,phase2=False):
             "datasets":{name:{"samples":len(rows),"sha256":digest} for name,(rows,_,digest) in zip(("train","validation","heldout"),loaded)},
             "adapter_sha256":hashes,"torch":torch.__version__,"transformers":transformers.__version__,"peft":peft.__version__,
             "elapsed_training_and_final_evaluation_seconds":round(time.monotonic()-started,3),
-            "resumed_phase1":resume is not None,"optimizer_state_resumed":False,"structured_benchmark_sha256":bench[1] if bench else None,
+            "phase":3 if phase3 else 2 if phase2 else 1,"resumed_adapter":resume is not None,"predecessor_run":47531231437 if phase3 else 47530605835 if resume else None,"optimizer_state_resumed":False,"structured_benchmark_sha256":bench[1] if bench else None,"prior_benchmark_sha256":regression[1] if regression else None,
             "production_eligible":False,"activated":False,"limitations":"Small authored synthetic corpus; token loss is not factual accuracy. No independently validated safety, real-world grounding or generalization."}
     (out/"report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2,allow_nan=False),encoding="utf-8")
     print(json.dumps(report,ensure_ascii=False,indent=2,allow_nan=False),flush=True)
@@ -137,4 +146,5 @@ if __name__=="__main__":
     p.add_argument("--device",choices=("cpu","cuda"),default="cpu")
     p.add_argument("--resume-adapter",type=Path)
     p.add_argument("--phase2",action="store_true")
-    a=p.parse_args();run(a.data,a.output,a.epochs,a.device,a.resume_adapter,a.phase2)
+    p.add_argument("--phase3",action="store_true")
+    a=p.parse_args();run(a.data,a.output,a.epochs,a.device,a.resume_adapter,a.phase2,a.phase3)
