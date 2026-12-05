@@ -18,6 +18,7 @@ import secrets
 import time
 import ide_store
 import ide_view
+import security_center
 from resources import resource
 
 PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -281,6 +282,14 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
                         except (ValueError,OSError,subprocess.SubprocessError):science_error="Invalid scientific expression or overflow."
                     content=workspace.verification(fields,result,error,scientific,science_result,science_error)
                     title="Verification"
+                elif route=="/security":
+                    if self.headers.get("Sec-Fetch-Site")=="cross-site":
+                        self.send_error(403);return
+                    if params:raise ValueError("security page does not accept parameters")
+                    content=security_center.view(security_center.status(
+                        ide,publishing=signing_key is not None,trust_policy=trust_policy is not None,
+                        trusted_only=trusted_only,peers=peer_registry is not None),csrf)
+                    title="Security center"
                 elif route=="/integrity":
                     content=workspace.integrity(report("audit",str(library)))
                     title="Integrity"

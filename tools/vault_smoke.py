@@ -51,8 +51,17 @@ def http_lock(binary, library, store, key, marker):
             assert request("/ide", dict(fields, csrf="wrong"))[0] == 403
             assert not store.is_locked
             before = store.path.read_bytes()
+            deadline = store._deadline
+            status, body, headers = request("/security")
+            assert status == 200 and "Encrypted vault" in body and "Session: unlocked." in body
+            assert marker not in body and str(store.path) not in body
+            assert headers["Cache-Control"] == "no-store"
+            assert store._deadline == deadline
             assert request("/ide", fields)[0] == 303
             assert store.is_locked
+            status, body, headers = request("/security")
+            assert status == 200 and "Session: locked." in body and "Lock private workspace</button>" not in body
+            assert marker not in body and str(store.path) not in body
             for path in ("/ide", location, "/ide/history?id=" + key + "&previous=1"):
                 status, body, headers = request(path)
                 assert status == 423 and marker not in body
