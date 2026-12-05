@@ -59,49 +59,54 @@ def validate_snapshot(path, library):
     deadline = time.monotonic() + TIMEOUT
     with closing(readonly(path)) as db:
         db.set_progress_handler(lambda: int(time.monotonic() > deadline), 1000)
-        schema_state(db)
-        if db.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
-            raise ValueError("workspace integrity check failed")
-        if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
-            raise ValueError("workspace foreign key check failed")
-        scope = db.execute("SELECT value FROM metadata WHERE key='library'").fetchall()
-        if scope != [(str(Path(library).resolve()),)]:
-            raise ValueError("workspace belongs to a different library")
-        if db.execute("""SELECT 1 FROM documents d LEFT JOIN document_history h
-                        ON d.id=h.document AND d.version=h.version
-                        WHERE h.document IS NULL OR d.title IS NOT h.title
-                           OR d.body IS NOT h.body OR d.archived IS NOT h.archived
-                        LIMIT 1""").fetchone() is not None:
-            raise ValueError("current workspace revision is inconsistent")
-        counts = {"projects": db.execute("SELECT count(*) FROM projects").fetchone()[0],
-                  "documents": db.execute("SELECT count(*) FROM documents").fetchone()[0],
-                  "revisions": db.execute("SELECT count(*) FROM document_history").fetchone()[0]}
-        if counts["projects"] > MAX_PROJECTS or counts["documents"] > MAX_DOCUMENTS or counts["revisions"] > MAX_DOCUMENTS * MAX_HISTORY:
-            raise ValueError("workspace record limits exceeded")
-        if db.execute("""SELECT 1 FROM projects WHERE typeof(id)!='text' OR length(id)!=32
-                         OR id GLOB '*[^0-9a-f]*' OR typeof(name)!='text'
-                         OR length(CAST(name AS BLOB)) NOT BETWEEN 1 AND 200
-                         OR instr(name,char(0))!=0 OR typeof(archived)!='integer'
-                         OR archived NOT IN (0,1) LIMIT 1""").fetchone():
-            raise ValueError("invalid workspace project")
-        for table in ("documents", "document_history"):
-            id_column = "id" if table == "documents" else "document"
-            if db.execute(f"""SELECT 1 FROM {table} WHERE typeof({id_column})!='text'
-                         OR length({id_column})!=32 OR {id_column} GLOB '*[^0-9a-f]*'
-                         OR typeof(title)!='text' OR length(CAST(title AS BLOB)) NOT BETWEEN 1 AND 200
-                         OR typeof(body)!='text' OR length(CAST(body AS BLOB))>?
-                         OR instr(title,char(0))!=0 OR instr(body,char(0))!=0
-                         OR typeof(version)!='integer' OR version<1
-                         OR typeof(archived)!='integer' OR archived NOT IN (0,1)
-                         OR typeof(updated)!='text' LIMIT 1""", (MAX_TEXT,)).fetchone():
-                raise ValueError("invalid workspace document or revision")
-        if db.execute("""SELECT 1 FROM document_history h JOIN documents d ON d.id=h.document
-                         WHERE h.version>d.version LIMIT 1""").fetchone():
-            raise ValueError("history contains a future revision")
-        if db.execute("""SELECT 1 FROM document_history GROUP BY document
-                         HAVING count(*)>? LIMIT 1""", (MAX_HISTORY,)).fetchone():
-            raise ValueError("history retention limit exceeded")
-        return counts
+        return validate_connection(db, str(Path(library).resolve()))
+
+
+def validate_connection(db, scope):
+    """Validate a known workspace on an already opened SQLite connection."""
+    schema_state(db)
+    if [tuple(r) for r in db.execute("PRAGMA quick_check")] != [("ok",)]:
+        raise ValueError("workspace integrity check failed")
+    if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
+        raise ValueError("workspace foreign key check failed")
+    stored_scope = [tuple(r) for r in db.execute("SELECT value FROM metadata WHERE key='library'")]
+    if stored_scope != [(scope,)]:
+        raise ValueError("workspace belongs to a different library")
+    if db.execute("""SELECT 1 FROM documents d LEFT JOIN document_history h
+                    ON d.id=h.document AND d.version=h.version
+                    WHERE h.document IS NULL OR d.title IS NOT h.title
+                       OR d.body IS NOT h.body OR d.archived IS NOT h.archived
+                    LIMIT 1""").fetchone() is not None:
+        raise ValueError("current workspace revision is inconsistent")
+    counts = {"projects": db.execute("SELECT count(*) FROM projects").fetchone()[0],
+              "documents": db.execute("SELECT count(*) FROM documents").fetchone()[0],
+              "revisions": db.execute("SELECT count(*) FROM document_history").fetchone()[0]}
+    if counts["projects"] > MAX_PROJECTS or counts["documents"] > MAX_DOCUMENTS or counts["revisions"] > MAX_DOCUMENTS * MAX_HISTORY:
+        raise ValueError("workspace record limits exceeded")
+    if db.execute("""SELECT 1 FROM projects WHERE typeof(id)!='text' OR length(id)!=32
+                     OR id GLOB '*[^0-9a-f]*' OR typeof(name)!='text'
+                     OR length(CAST(name AS BLOB)) NOT BETWEEN 1 AND 200
+                     OR instr(name,char(0))!=0 OR typeof(archived)!='integer'
+                     OR archived NOT IN (0,1) LIMIT 1""").fetchone():
+        raise ValueError("invalid workspace project")
+    for table in ("documents", "document_history"):
+        id_column = "id" if table == "documents" else "document"
+        if db.execute(f"""SELECT 1 FROM {table} WHERE typeof({id_column})!='text'
+                     OR length({id_column})!=32 OR {id_column} GLOB '*[^0-9a-f]*'
+                     OR typeof(title)!='text' OR length(CAST(title AS BLOB)) NOT BETWEEN 1 AND 200
+                     OR typeof(body)!='text' OR length(CAST(body AS BLOB))>?
+                     OR instr(title,char(0))!=0 OR instr(body,char(0))!=0
+                     OR typeof(version)!='integer' OR version<1
+                     OR typeof(archived)!='integer' OR archived NOT IN (0,1)
+                     OR typeof(updated)!='text' LIMIT 1""", (MAX_TEXT,)).fetchone():
+            raise ValueError("invalid workspace document or revision")
+    if db.execute("""SELECT 1 FROM document_history h JOIN documents d ON d.id=h.document
+                     WHERE h.version>d.version LIMIT 1""").fetchone():
+        raise ValueError("history contains a future revision")
+    if db.execute("""SELECT 1 FROM document_history GROUP BY document
+                     HAVING count(*)>? LIMIT 1""", (MAX_HISTORY,)).fetchone():
+        raise ValueError("history retention limit exceeded")
+    return counts
 
 
 def snapshot(source, target, library):

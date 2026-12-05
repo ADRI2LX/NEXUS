@@ -77,3 +77,36 @@ class VaultTests(unittest.TestCase):
         self.path.write_bytes(b"damaged")
         with self.assertRaises(ValueError):
             vault.Vault(self.binary, self.path, self.library, self.password)
+
+
+    def test_rekey_copy_and_no_overwrite(self):
+        store = self.create()
+        project = store.create_project("Science")
+        key = store.save(project, "Title", "evidence")
+        original = self.path.read_bytes()
+        target = self.root / "new.nxv"
+        result = vault.rekey_copy(self.binary, self.path, target, self.library, self.password, b"different passphrase")
+        self.assertTrue(result["old_vault_still_valid"])
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertEqual(vault.Vault(self.binary, target, self.library, b"different passphrase").read(key)["body"], "evidence")
+        with self.assertRaises(FileExistsError):
+            vault.rekey_copy(self.binary, self.path, target, self.library, self.password, b"different passphrase")
+
+    def test_rekey_failure_leaves_no_destination(self):
+        self.create()
+        original = self.path.read_bytes()
+        target = self.root / "new.nxv"
+        with patch.object(vault, "publish", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                vault.rekey_copy(self.binary, self.path, target, self.library, self.password, b"different passphrase")
+        self.assertFalse(target.exists())
+        self.assertEqual(self.path.read_bytes(), original)
+
+    def test_vault_rejects_invalid_record(self):
+        store = self.create()
+        project = store.create_project("Science")
+        original = self.path.read_bytes()
+        with self.assertRaises(ValueError):
+            with store.connection() as db:
+                db.execute("UPDATE projects SET archived=2 WHERE id=?", (project,))
+        self.assertEqual(self.path.read_bytes(), original)

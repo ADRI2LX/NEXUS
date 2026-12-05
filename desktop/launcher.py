@@ -63,6 +63,7 @@ def main():
     p.add_argument("--workspace-db",type=pathlib.Path)
     p.add_argument("--workspace-vault",type=pathlib.Path,help="experimental encrypted workspace file")
     p.add_argument("--create-vault",action="store_true",help="create a new encrypted vault, optionally from --workspace-db; does not start server")
+    p.add_argument("--rekey-vault-to",type=pathlib.Path,help="create a verified copy with a new passphrase; original remains valid")
     p.add_argument("--workspace-backup",choices=("create","restore","verify"),help="terminal-only encrypted workspace maintenance; does not start the server")
     p.add_argument("--backup-file",type=pathlib.Path,help="encrypted workspace backup file")
     p.add_argument("--peer-registry",type=pathlib.Path)
@@ -75,6 +76,7 @@ def main():
     a=p.parse_args()
     if a.port!=0 and not 1024<=a.port<=65535:p.error("invalid port")
     binary=a.binary.resolve(strict=True)
+    if a.rekey_vault_to and (not a.workspace_vault or a.create_vault):p.error("--rekey-vault-to requires an existing --workspace-vault")
     if a.create_vault and not a.workspace_vault:p.error("--create-vault requires --workspace-vault")
     if a.workspace_vault and (a.workspace_backup or a.self_test or (a.workspace_db and not a.create_vault)):p.error("incompatible workspace vault options")
     if a.self_test and a.workspace_backup:p.error("self-test and workspace maintenance are mutually exclusive")
@@ -94,6 +96,10 @@ def main():
     if a.workspace_vault:
         try:
             password=workspace_vault.prompt(confirm=a.create_vault)
+            if a.rekey_vault_to:
+                new_password=workspace_vault.prompt(confirm=True,label="New vault passphrase: ")
+                result=workspace_vault.rekey_copy(binary,a.workspace_vault,a.rekey_vault_to,a.library,password,new_password)
+                print(json.dumps(result,indent=2));return
             if a.create_vault:
                 workspace_vault.Vault.create(binary,a.workspace_vault,a.library,password,source=a.workspace_db)
                 print("Encrypted workspace created; original database unchanged.");return

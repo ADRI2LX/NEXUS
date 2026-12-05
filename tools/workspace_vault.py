@@ -11,16 +11,17 @@ import sqlite3
 import subprocess
 import tempfile
 import warnings
+import time
 
 from ide_store import Store, schema_state, private_file, APPLICATION_ID, SCHEMA_VERSION, EXPECTED_SQL
-from workspace_backup import MAX_BYTES, MAX_ENVELOPE, path_outside_library, regular, readonly
+from workspace_backup import MAX_BYTES, MAX_ENVELOPE, path_outside_library, regular, readonly, validate_connection
 
 
-def prompt(confirm=False):
+def prompt(confirm=False, label="Workspace vault passphrase: "):
     # Reject getpass's insecure non-terminal fallback.
     with warnings.catch_warnings():
         warnings.simplefilter("error", getpass.GetPassWarning)
-        password = getpass.getpass("Workspace vault passphrase: ").encode("utf-8")
+        password = getpass.getpass(label).encode("utf-8")
         if confirm and password != getpass.getpass("Confirm passphrase: ").encode("utf-8"):
             raise ValueError("passphrases differ")
     if not 12 <= len(password) <= 1024:
@@ -71,31 +72,43 @@ def publish(path, ciphertext, *, create):
         temp.unlink(missing_ok=True)
 
 
-def memory_db():
-    db = sqlite3.connect(":memory:")
-    db.row_factory = sqlite3.Row
+def configure(db):
     db.execute("PRAGMA trusted_schema=OFF")
     db.execute("PRAGMA temp_store=MEMORY")
     db.execute("PRAGMA foreign_keys=ON")
     db.execute("PRAGMA secure_delete=ON")
+    if db.execute("PRAGMA foreign_keys").fetchone()[0] != 1:
+        raise ValueError("foreign key enforcement unavailable")
+
+
+def memory_db():
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    configure(db)
     return db
 
 
 def verify(db, scope):
-    schema_state(db)
     if db.execute("PRAGMA application_id").fetchone()[0] != APPLICATION_ID or db.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
         raise ValueError("vault requires current workspace format")
-    if [tuple(r) for r in db.execute("SELECT value FROM metadata WHERE key='library'")] != [(scope,)]:
-        raise ValueError("vault belongs to a different library")
-    if [tuple(r) for r in db.execute("PRAGMA quick_check")] != [("ok",)]:
-        raise ValueError("workspace integrity check failed")
-    if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
-        raise ValueError("workspace foreign key check failed")
-    if db.execute("""SELECT 1 FROM documents d LEFT JOIN document_history h
-                     ON d.id=h.document AND d.version=h.version
-                     WHERE h.document IS NULL OR d.title IS NOT h.title
-                     OR d.body IS NOT h.body OR d.archived IS NOT h.archived LIMIT 1""").fetchone():
-        raise ValueError("workspace revision mismatch")
+    return validate_connection(db, scope)
+
+
+def load(db, binary, path, password, scope):
+    private_file(path)
+    regular(path, MAX_ENVELOPE)
+    with path.open("rb") as stream:
+        envelope = stream.read(MAX_ENVELOPE + 1)
+    plain = crypt(binary, password, envelope, False)
+    db.deserialize(plain)
+    del plain
+    configure(db)
+    deadline = time.monotonic() + 60
+    db.set_progress_handler(lambda: int(time.monotonic() > deadline), 1000)
+    try:
+        verify(db, scope)
+    finally:
+        db.set_progress_handler(None, 0)
 
 
 class Vault(Store):
@@ -131,7 +144,10 @@ class Vault(Store):
                     private_file(Path(str(source)+suffix), optional=True)
                 with closing(readonly(source)) as src:
                     size = src.execute("PRAGMA page_size").fetchone()[0]
+                    deadline = time.monotonic() + 60
                     def progress(status, remaining, total):
+                        if time.monotonic() > deadline:
+                            raise TimeoutError("vault migration deadline exceeded")
                         if total * size > MAX_BYTES:
                             raise ValueError("vault exceeds size limit")
                     src.backup(db, pages=64, progress=progress)
@@ -145,14 +161,7 @@ class Vault(Store):
     @contextmanager
     def connection(self):
         with locked(self.path), closing(memory_db()) as db:
-            private_file(self.path)
-            regular(self.path, MAX_ENVELOPE)
-            with self.path.open("rb") as stream:
-                envelope = stream.read(MAX_ENVELOPE + 1)
-            plain = crypt(self.binary, self.password, envelope, False)
-            db.deserialize(plain)
-            del plain
-            verify(db, self.scope)
+            load(db, self.binary, self.path, self.password, self.scope)
             db.execute("BEGIN IMMEDIATE")
             try:
                 yield db
@@ -163,6 +172,28 @@ class Vault(Store):
             except BaseException:
                 db.rollback()
                 raise
+
+
+def rekey_copy(binary, source, target, library, old_password, new_password):
+    """Re-encrypt into a new file; leave source and its old passphrase intact."""
+    binary = Path(binary).resolve(strict=True)
+    source = path_outside_library(source, library)
+    target = path_outside_library(target, library)
+    scope = str(Path(library).resolve())
+    if source.resolve() == target.resolve() or os.path.lexists(target):
+        raise FileExistsError("choose a new vault destination")
+    if old_password == new_password:
+        raise ValueError("new passphrase must differ")
+    with locked(source), locked(target), closing(memory_db()) as db:
+        if os.path.lexists(target):
+            raise FileExistsError("vault already exists")
+        load(db, binary, source, old_password, scope)
+        plain = serialized(db)
+        sealed = crypt(binary, new_password, plain, True)
+        if crypt(binary, new_password, sealed, False) != plain:
+            raise ValueError("new vault verification failed")
+        publish(target, sealed, create=True)
+    return {"created": str(target), "source_unchanged": True, "old_vault_still_valid": True}
 
 
 def serialized(db):
