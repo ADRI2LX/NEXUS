@@ -163,6 +163,37 @@ public final class OfflineActivity extends Activity {
                 }).show();
         }catch(Exception e){Toast.makeText(this,tr("Invalid or oversized backup","Sauvegarde invalide ou trop volumineuse"),Toast.LENGTH_LONG).show();}
     }
+    private void peerDialog(){
+        LinearLayout panel=column();
+        label(panel,tr("Enter a known local IPv4 address and UDP port. Discovery does not approve an unknown device.","Saisissez une adresse IPv4 locale connue et le port UDP. La découverte ne donne aucune autorisation."),14,MUTED,false);
+        EditText target=field(panel,tr("IPv4:port","IPv4:port"),"",64);
+        target.setSingleLine(true);
+        TextView result=label(panel,"",14,INK,false);
+        result.setTextIsSelectable(true);
+        Button scan=action(tr("Discover peer","Découvrir l’appareil"),true,()->{});
+        panel.addView(scan);
+        ScrollView scroll=new ScrollView(this);scroll.addView(panel);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(tr("Local network","Réseau local")).setView(scroll).setPositiveButton(tr("Close","Fermer"),null).create();
+        scan.setOnClickListener(v->{
+            String address=target.getText().toString().trim();
+            scan.setEnabled(false);result.setText(tr("Discovering…","Recherche…"));
+            new Thread(()->{
+                String text;
+                try{
+                    org.json.JSONArray peers=NativeCompute.discover(address);
+                    StringBuilder b=new StringBuilder();
+                    for(int i=0;i<peers.length();i++){
+                        org.json.JSONObject p=peers.getJSONObject(i);
+                        b.append(p.getString("endpoint")).append("\n").append(tr("Identity: ","Identité : ")).append(p.getString("identity_fingerprint")).append("\n").append(tr("Certificate: ","Certificat : ")).append(p.getString("certificate_fingerprint")).append("\n").append(tr("Signed response; not approved","Réponse signée ; non approuvé")).append("\n\n");
+                    }
+                    text=peers.length()==0?tr("No response","Aucune réponse"):b.toString();
+                }catch(Exception e){text=tr("Invalid local address, permission or network unavailable","Adresse locale invalide, autorisation ou réseau indisponible");}
+                final String display=text;
+                runOnUiThread(()->{if(!isDestroyed()&&dialog.isShowing()){result.setText(display);scan.setEnabled(true);}});
+            },"nexus-peer-scan").start();
+        });
+        dialog.show();
+    }
     private void computeDialog(){
         LinearLayout panel=column();
         label(panel,tr("Enter a reverse Polish expression, e.g. 2 3 +","Notation polonaise inversée, ex. 2 3 +"),14,MUTED,false);
@@ -208,6 +239,7 @@ public final class OfflineActivity extends Activity {
         refresh();
         label(root,tr("Offline tools","Outils hors ligne"),18,INK,true);
         button(root,tr("Arithmetic laboratory","Laboratoire arithmétique"),this::computeDialog);
+        button(root,tr("Discover local peer","Découvrir un appareil local"),this::peerDialog);
         label(root,tr("Library care","Gestion de la bibliothèque"),18,INK,true);
         button(root,tr("Back up documents","Sauvegarder les documents"),this::backupPicker);
         button(root,tr("Restore a backup","Restaurer une sauvegarde"),()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),RESTORE));

@@ -12,10 +12,11 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.nexus.local.ios
-        MARKETING_VERSION: "0.57.0"
-        CURRENT_PROJECT_VERSION: "57"
+        MARKETING_VERSION: "0.74.0"
+        CURRENT_PROJECT_VERSION: "74"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Nexus
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: Discover NEXUS devices on your local network when requested.
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         SWIFT_VERSION: "5.0"
         SWIFT_OBJC_BRIDGING_HEADER: App/NexusBridge.h

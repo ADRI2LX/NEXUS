@@ -62,3 +62,5 @@ __pycache__/
 /mobile-core/target/
 /android/app/src/main/jniLibs/
 /ios/native/
+
+/crates/discovery/target/

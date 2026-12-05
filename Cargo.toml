@@ -1,6 +1,6 @@
 [package]
 name = "nexus"
-version = "0.73.0"
+version = "0.74.0"
 edition = "2021"
 license = "Apache-2.0"
 
@@ -22,3 +22,4 @@ rpassword = "7"
 zeroize = "1"
 unicode-normalization = "0.1"
 nexus-compute = { path = "crates/compute" }
+nexus-discovery = { path = "crates/discovery" }

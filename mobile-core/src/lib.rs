@@ -13,10 +13,41 @@ pub unsafe extern "C" fn nexus_compute_evaluate(input:*const u8,len:usize,output
     });
     match result{Ok(Some(v))=>{unsafe{output.write(v)};0},Ok(None)=>1,Err(_)=>2}
 }
+const MAX_SCAN_OUTPUT:usize=32768;
+fn scan_json(input:&[u8])->Option<Vec<u8>>{
+    if input.is_empty()||input.len()>64{return None;}
+    let target=std::str::from_utf8(input).ok()?;
+    let peers=nexus_discovery::scan_mobile(target).ok()?;
+    let data=serde_json::to_vec(&peers).ok()?;
+    (data.len()<=MAX_SCAN_OUTPUT).then_some(data)
+}
+/// Return output byte count, or -1 for invalid input, failed scan or insufficient space.
+/// # Safety
+/// The input and output must be valid for their indicated lengths and disjoint.
+#[no_mangle]
+pub unsafe extern "C" fn nexus_discover_peers(input:*const u8,len:usize,output:*mut u8,capacity:usize)->i32{
+    if input.is_null()||output.is_null()||len==0||len>64||capacity==0||capacity>MAX_SCAN_OUTPUT{return -1;}
+    let result=std::panic::catch_unwind(||scan_json(unsafe{std::slice::from_raw_parts(input,len)}));
+    match result{
+        Ok(Some(data)) if data.len()<=capacity=>{
+            unsafe{std::ptr::copy_nonoverlapping(data.as_ptr(),output,data.len())};data.len() as i32
+        },
+        _=>-1
+    }
+}
 #[cfg(target_os="android")]
 mod android{
     use super::*;
-    use jni::{JNIEnv,objects::{JClass,JByteArray},sys::jlongArray};
+    use jni::{JNIEnv,objects::{JClass,JByteArray},sys::{jlongArray,jbyteArray}};
+    #[no_mangle]
+    pub extern "system" fn Java_org_nexus_local_NativeCompute_discoverNative(env:JNIEnv,_class:JClass,bytes:JByteArray)->jbyteArray{
+        let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||{
+            let len=env.get_array_length(&bytes).ok()? as usize;
+            if len==0||len>64{return None;}
+            scan_json(&env.convert_byte_array(&bytes).ok()?)
+        })).ok().flatten();
+        result.and_then(|data|env.byte_array_from_slice(&data).ok()).map(|a|a.into_raw()).unwrap_or(std::ptr::null_mut())
+    }
     #[no_mangle]
     pub extern "system" fn Java_org_nexus_local_NativeCompute_evaluateNative(env:JNIEnv,_class:JClass,bytes:JByteArray)->jlongArray{
         let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||{
@@ -36,6 +67,13 @@ mod android{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn discovery_invalid_abi(){
+        let mut out=[42u8;64];let target=b"8.8.8.8:45879";
+        assert_eq!(unsafe{nexus_discover_peers(target.as_ptr(),target.len(),out.as_mut_ptr(),out.len())},-1);
+        assert_eq!(out,[42u8;64]);
+        assert_eq!(unsafe{nexus_discover_peers(std::ptr::null(),1,out.as_mut_ptr(),out.len())},-1);
+    }
     #[test]
     fn abi_checks(){
         let mut v=99;

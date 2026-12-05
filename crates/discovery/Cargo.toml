@@ -1,0 +1,11 @@
+[package]
+name = "nexus-discovery"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+[dependencies]
+blake3 = "1"
+ed25519-dalek = "2"
+rand_core = { version = "0.6", features = ["getrandom"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
