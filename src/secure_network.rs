@@ -47,6 +47,14 @@ pub fn pull(addr:SocketAddr,name:&str,root:&Path,ca:&Path,cert:&Path,private_key
 const LIBRARY_MAGIC:&[u8;8]=b"NEXLIB01";
 /// Serve a private, verified snapshot containing only explicitly selected history.
 pub fn serve_selection(listener:TcpListener,source:&crate::history::History,heads:&[String],ca:&Path,cert:&Path,private_key:&Path)->io::Result<()>{
+    serve_selection_policy(listener,source,heads,ca,cert,private_key,None)
+}
+/// Restrict the selection to explicitly approved client certificates.
+pub fn serve_selection_managed(listener:TcpListener,source:&crate::history::History,heads:&[String],ca:&Path,cert:&Path,private_key:&Path,registry:&Path)->io::Result<()>{
+    crate::peers::list(registry)?;
+    serve_selection_policy(listener,source,heads,ca,cert,private_key,Some(registry))
+}
+fn serve_selection_policy(listener:TcpListener,source:&crate::history::History,heads:&[String],ca:&Path,cert:&Path,private_key:&Path,registry:Option<&Path>)->io::Result<()>{
     use std::io::{Read,Write};
     let temp=tempfile::tempdir()?;
     let snapshot=crate::history::History{objects:temp.path().join("objects"),revisions:temp.path().join("revisions")};
@@ -59,8 +67,16 @@ pub fn serve_selection(listener:TcpListener,source:&crate::history::History,head
     let config=Arc::new(ServerConfig::builder().with_client_cert_verifier(verifier).with_single_cert(certs(cert)?,key(private_key)?).map_err(error)?);
     for socket in listener.incoming(){
         let result=(||->io::Result<()>{
-            let socket=socket?;configure(&socket)?;
-            let conn=ServerConnection::new(config.clone()).map_err(error)?;
+            let mut socket=socket?;configure(&socket)?;
+            let mut conn=ServerConnection::new(config.clone()).map_err(error)?;
+            if let Some(registry)=registry{
+                while conn.is_handshaking(){conn.complete_io(&mut socket)?;}
+                let peer=conn.peer_certificates().and_then(|chain|chain.first()).ok_or_else(||crate::invalid("missing client certificate"))?;
+                let fingerprint=blake3::hash(peer.as_ref()).to_hex().to_string();
+                if !crate::peers::certificate_allowed(registry,&fingerprint)?{
+                    return Err(io::Error::new(io::ErrorKind::PermissionDenied,"client certificate not approved"));
+                }
+            }
             let mut stream=StreamOwned::new(conn,socket);
             let mut magic=[0;8];stream.read_exact(&mut magic)?;
             if &magic!=LIBRARY_MAGIC{return Err(crate::invalid("unknown library protocol"));}

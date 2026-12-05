@@ -217,6 +217,43 @@ def main(binary):
                 server.terminate()
                 try:server.wait(timeout=5)
                 except subprocess.TimeoutExpired:server.kill();server.wait()
+        # Persistent outgoing approval and live incoming allow-list on a real TLS server.
+        client_pin=run("certificate-fingerprint","client.pem").stdout.strip()
+        identity=peers[0]["identity_fingerprint"]
+        client_identity="d"*64 if identity!="d"*64 else "e"*64
+        run("peer-approve","outgoing.db",identity,pin,"Research server","localhost")
+        # Unrelated approved certificate keeps the incoming registry valid but denies this client.
+        run("peer-approve","incoming.db",identity,pin,"Other peer","localhost")
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1",0));port=sock.getsockname()[1]
+        address=f"127.0.0.1:{port}"
+        with subprocess.Popen([binary,"serve-known-peers","incoming.db","library",address,"ca.pem","server.pem","server.key",selected],cwd=root,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL) as server:
+            try:
+                for attempt in range(100):
+                    if server.poll() is not None:raise RuntimeError("Managed server exited")
+                    try:
+                        with socket.create_connection(("127.0.0.1",port),timeout=0.2):pass
+                        break
+                    except OSError:time.sleep(0.1)
+                else:raise RuntimeError("Managed server not listening")
+                args=("pull-known-peer","outgoing.db",identity,"managed-cache","managed-dest",address,"ca.pem","client.pem","client.key","1")
+                assert run(*args,check=False).returncode!=0
+                assert not list((root/"managed-cache"/"objects").iterdir())
+                run("peer-approve","incoming.db",client_identity,client_pin,"Approved client","localhost")
+                report=json.loads(run(*args).stdout.split("\n",1)[1])
+                assert report["imported"]==2
+                assert run("read-document","managed-dest",private,check=False).returncode!=0
+                run("peer-revoke","incoming.db",client_identity)
+                assert run(*args,check=False).returncode!=0
+                rows=json.loads(run("peer-list","incoming.db").stdout)
+                assert any(p["identity"]==client_identity and p["revoked"] for p in rows)
+                run("peer-revoke","outgoing.db",identity)
+                rejected=run(*args,check=False)
+                assert rejected.returncode!=0 and "peer revoked" in rejected.stderr,rejected.stderr
+            finally:
+                server.terminate()
+                try:server.wait(timeout=5)
+                except subprocess.TimeoutExpired:server.kill();server.wait()
     print("TLS smoke test passed")
 if __name__=="__main__":
     main(sys.argv[1])

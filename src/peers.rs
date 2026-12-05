@@ -36,7 +36,10 @@ pub fn ensure_outside(path:&Path,roots:&[&Path])->io::Result<()>{
 }
 fn open(path:&Path,write:bool)->io::Result<Connection>{
     if write{
-        match fs::OpenOptions::new().write(true).create_new(true).open(path){
+        let mut options=fs::OpenOptions::new();options.write(true).create_new(true);
+        #[cfg(unix)]
+        {use std::os::unix::fs::OpenOptionsExt;options.mode(0o600);}
+        match options.open(path){
             Ok(_)=>{},
             Err(e) if e.kind()==io::ErrorKind::AlreadyExists=>{},
             Err(e)=>return Err(e)
