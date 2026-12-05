@@ -48,22 +48,29 @@ fn release_manifest(path:&str)->io::Result<Vec<u8>>{
 fn main()->io::Result<()>{
     let args:Vec<String>=env::args().collect();
     match args.as_slice(){
-        [_,cmd,file,profile,pin] if cmd=="serve-profile-bundle"=>{
+        [_,cmd,file,profile,pin] if cmd=="serve-profile-bundle"||cmd=="serve-confirmed-bundle"=>{
             let mut data=Vec::new();fs::File::open(file)?.take(nexus::knowledge::bundle::MAX_BUNDLE as u64+1).read_to_end(&mut data)?;
             let mut p=Vec::new();fs::File::open(profile)?.take(nexus::knowledge::transfer::MAX_PROFILE as u64+1).read_to_end(&mut p)?;
-            nexus::knowledge::transfer::serve_profile(&nexus::knowledge::transfer::SenderProfile::parse(&p)?,&data,pin)?;
+            let confirmed=nexus::knowledge::transfer::serve_profile_report(&nexus::knowledge::transfer::SenderProfile::parse(&p)?,&data,pin)?;
+            if cmd=="serve-confirmed-bundle"{json(&serde_json::json!({"sent":true,"receiver_save_reported":confirmed}))?;}
         },
         [_,cmd,file,bind,ca,cert,key,pin] if cmd=="serve-text-bundle"=>{
             let mut data=Vec::new();fs::File::open(file)?.take(nexus::knowledge::bundle::MAX_BUNDLE as u64+1).read_to_end(&mut data)?;
             nexus::knowledge::transfer::serve_one(TcpListener::bind(addr(bind)?)?,&data,&fs::read_to_string(ca)?,&fs::read_to_string(cert)?,&fs::read_to_string(key)?,pin)?;
         },
-        [_,cmd,profile,pin,out] if cmd=="receive-text-bundle"=>{
+        [_,cmd,profile,pin,out] if cmd=="receive-text-bundle"||cmd=="receive-confirmed-bundle"=>{
             use std::io::Write;
             let mut p=Vec::new();fs::File::open(profile)?.take(nexus::knowledge::transfer::MAX_PROFILE as u64+1).read_to_end(&mut p)?;
-            let data=nexus::knowledge::transfer::receive(&nexus::knowledge::transfer::Profile::parse(&p)?,pin)?;
-            let path=Path::new(out);let parent=path.parent().filter(|p|!p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-            let mut tmp=tempfile::NamedTempFile::new_in(parent)?;tmp.write_all(&data)?;tmp.as_file().sync_all()?;tmp.persist_noclobber(path).map_err(|e|e.error)?;
-            json(&nexus::knowledge::bundle::Bundle::parse(&data)?.validate()?)?;
+            let profile=nexus::knowledge::transfer::Profile::parse(&p)?;
+            let save=|data:&[u8]|->io::Result<nexus::knowledge::bundle::Report>{
+                let path=Path::new(out);let parent=path.parent().filter(|p|!p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+                let mut tmp=tempfile::NamedTempFile::new_in(parent)?;tmp.write_all(data)?;tmp.as_file().sync_all()?;tmp.persist_noclobber(path).map_err(|e|e.error)?;
+                nexus::knowledge::bundle::Bundle::parse(data)?.validate()
+            };
+            if cmd=="receive-confirmed-bundle"{
+                let (report,ack)=nexus::knowledge::transfer::receive_saved(&profile,pin,save)?;
+                json(&serde_json::json!({"documents":report.documents,"missing_parents":report.missing_parents,"ancestry_complete":report.ancestry_complete,"receipt_sent":ack}))?;
+            }else{json(&save(&nexus::knowledge::transfer::receive(&profile,pin)?)?)?;}
         },
         [_,cmd,root,out,ids @ ..] if cmd=="export-text-bundle"=>{
             use std::io::Write;

@@ -44,13 +44,13 @@ fn library_json(input:&[u8])->Option<Vec<u8>>{
             let pin=r["client_pin"].as_str()?;
             let data=store.export_bundle(if selection.is_empty(){None}else{Some(selection)}).ok()?;
             let count=nexus_knowledge::bundle::Bundle::parse(&data).ok()?.capsules.len();
-            nexus_knowledge::transfer::serve_profile(&p,&data,pin).ok()?;
-            serde_json::json!({"documents":count,"sent":true,"receiver_import_confirmed":false})
+            let confirmed=nexus_knowledge::transfer::serve_profile_report(&p,&data,pin).ok()?;
+            serde_json::json!({"documents":count,"sent":true,"receiver_save_reported":confirmed})
         },
         "receive-bundle"=>{
             let p=nexus_knowledge::transfer::Profile::parse(r["capsule"].as_str()?.as_bytes()).ok()?;
-            let data=nexus_knowledge::transfer::receive(&p,r["id"].as_str()?).ok()?;
-            serde_json::to_value(store.import_bundle(&data).ok()?).ok()?
+            let (report,ack)=nexus_knowledge::transfer::receive_saved(&p,r["id"].as_str()?,|data|store.import_bundle(data)).ok()?;
+            serde_json::json!({"documents":report.documents,"missing_parents":report.missing_parents,"ancestry_complete":report.ancestry_complete,"receipt_sent":ack})
         },
         "import-bundle"=>serde_json::to_value(store.import_bundle(r["capsule"].as_str()?.as_bytes()).ok()?).ok()?,
         "encrypt-bundle"=>{

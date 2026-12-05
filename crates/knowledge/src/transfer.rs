@@ -4,6 +4,8 @@ use rustls::{ClientConfig,ClientConnection,ServerConfig,ServerConnection,RootCer
 use std::{io::{self,Read,Write},net::{SocketAddr,SocketAddrV4,TcpListener,TcpStream},sync::Arc,time::{Duration,Instant}};
 use serde::Deserialize;
 const MAGIC:&[u8;8]=b"NEXBND01";
+const ACK_MAGIC:&[u8;8]=b"NEXBND02";
+const SAVED:&[u8;8]=b"NEXSAVE1";
 pub const MAX_PROFILE:usize=65536;
 fn invalid(msg:&str)->io::Error{io::Error::new(io::ErrorKind::InvalidData,msg)}
 fn error(e:impl std::fmt::Display)->io::Error{io::Error::other(e.to_string())}
@@ -73,10 +75,20 @@ impl SenderProfile{
     }
 }
 pub fn serve_profile(profile:&SenderProfile,data:&[u8],client_pin:&str)->io::Result<()>{
+    serve_profile_report(profile,data,client_pin).map(|_|())
+}
+pub fn serve_profile_report(profile:&SenderProfile,data:&[u8],client_pin:&str)->io::Result<bool>{
     if !valid_id(client_pin){return Err(invalid("invalid approved client pin"));}
-    serve_one(TcpListener::bind(profile.endpoint()?)?,data,&profile.ca_pem,&profile.server_cert_pem,&profile.server_key_pem,client_pin)
+    serve_one_report(TcpListener::bind(profile.endpoint()?)?,data,&profile.ca_pem,&profile.server_cert_pem,&profile.server_key_pem,client_pin)
 }
 pub fn receive(profile:&Profile,server_pin:&str)->io::Result<Vec<u8>>{
+    receive_inner(profile,server_pin,false,|data|Ok(data.to_vec())).map(|(data,_)|data)
+}
+/// New protocol acknowledges the exact batch only after the caller has saved it.
+pub fn receive_saved<T>(profile:&Profile,server_pin:&str,save:impl FnOnce(&[u8])->io::Result<T>)->io::Result<(T,bool)>{
+    receive_inner(profile,server_pin,true,save)
+}
+fn receive_inner<T>(profile:&Profile,server_pin:&str,ack:bool,save:impl FnOnce(&[u8])->io::Result<T>)->io::Result<(T,bool)>{
     if !valid_id(server_pin){return Err(invalid("invalid independently approved server pin"));}
     let addr=profile.endpoint()?;
     let name=ServerName::try_from(profile.hostname.clone()).map_err(error)?;
@@ -86,17 +98,23 @@ pub fn receive(profile:&Profile,server_pin:&str)->io::Result<Vec<u8>>{
     while conn.is_handshaking(){conn.complete_io(&mut socket)?;}
     if !pin_matches(conn.peer_certificates(),server_pin){return Err(invalid("server certificate pin mismatch"));}
     let mut stream=StreamOwned::new(conn,socket);
-    stream.write_all(MAGIC)?;stream.flush()?;
+    stream.write_all(if ack{ACK_MAGIC}else{MAGIC})?;stream.flush()?;
     let mut header=[0;4];stream.read_exact(&mut header)?;
     let size=u32::from_be_bytes(header) as usize;
     if size==0||size>MAX_BUNDLE{return Err(invalid("invalid bundle length"));}
     let mut data=vec![0;size];stream.read_exact(&mut data)?;
     Bundle::parse(&data)?;
-    Ok(data)
+    let result=save(&data)?;
+    // Import may have succeeded even if the acknowledgement cannot be delivered.
+    let acknowledged=ack&&stream.write_all(SAVED).and_then(|_|stream.write_all(blake3::hash(&data).as_bytes())).and_then(|_|stream.flush()).is_ok();
+    Ok((result,acknowledged))
 }
 /// Serve exactly one connection, with mutual TLS and a separately approved client pin.
 /// Caller selects the exact batch; no directory browsing or inventory protocol.
 pub fn serve_one(listener:TcpListener,data:&[u8],ca:&str,cert:&str,private_key:&str,client_pin:&str)->io::Result<()>{
+    serve_one_report(listener,data,ca,cert,private_key,client_pin).map(|_|())
+}
+pub fn serve_one_report(listener:TcpListener,data:&[u8],ca:&str,cert:&str,private_key:&str,client_pin:&str)->io::Result<bool>{
     Bundle::parse(data)?;
     if !valid_id(client_pin)||!local(listener.local_addr()?){return Err(invalid("explicit private IPv4 bind and client pin required"));}
     let verifier=WebPkiClientVerifier::builder(Arc::new(roots(ca)?)).build().map_err(error)?;
@@ -120,9 +138,14 @@ pub fn serve_one(listener:TcpListener,data:&[u8],ca:&str,cert:&str,private_key:&
     if !pin_matches(conn.peer_certificates(),client_pin){return Err(invalid("client certificate pin mismatch"));}
     let mut stream=StreamOwned::new(conn,socket);
     let mut magic=[0;8];stream.read_exact(&mut magic)?;
-    if &magic!=MAGIC{return Err(invalid("unknown bundle protocol"));}
+    if &magic!=MAGIC&& &magic!=ACK_MAGIC{return Err(invalid("unknown bundle protocol"));}
     stream.write_all(&(data.len() as u32).to_be_bytes())?;
-    stream.write_all(data)?;stream.flush()
+    stream.write_all(data)?;stream.flush()?;
+    if &magic==MAGIC{return Ok(false);}
+    let mut receipt=[0u8;40];
+    // Lack of receipt is not a claim that saving failed. Peer reports its own save.
+    if stream.read_exact(&mut receipt).is_err(){return Ok(false);}
+    Ok(&receipt[..8]==SAVED && &receipt[8..]==blake3::hash(data).as_bytes())
 }
 #[cfg(test)]
 mod tests{

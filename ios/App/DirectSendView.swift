@@ -44,8 +44,9 @@ struct DirectSendView: View {
         Task {
             defer { busy=false }
             do {
-                _=try await Task.detached { try SignedTextView.request("serve-bundle",id:selected,capsule:secret,clientPin:approved) }.value
-                message="Document transmis. Confirmez l’importation sur le destinataire."
+                let data=try await Task.detached { try SignedTextView.request("serve-bundle",id:selected,capsule:secret,clientPin:approved) }.value
+                let receipt=try JSONSerialization.jsonObject(with:data) as? [String:Any]
+                message=receipt?["receiver_save_reported"] as? Bool == true ? "Le destinataire confirme une sauvegarde vérifiée." : "Document transmis ; sauvegarde non confirmée."
             } catch { message="Partage terminé : délai dépassé, connexion refusée ou profil indisponible." }
         }
     }

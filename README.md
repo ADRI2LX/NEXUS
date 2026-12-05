@@ -376,3 +376,6 @@ Shared Rust author module creates a random Ed25519 author key encrypted with the
 
 ## v0.93: native author and evidence workspaces
 Android/iOS expose explicit encrypted author identity creation, local signed document and child revision publishing, and verbatim evidence search with revision identifiers and offsets. Password fields and background workers for expensive operations. No automatic publication or model generation. Lost author passwords cannot be recovered; author key backup/rotation and OS keystore integration remain pending. Versions aligned to 0.93.0.
+
+## v0.94: authenticated transfer receipt
+New NEXBND02 receive mode sends a TLS-authenticated receipt bound to the exact batch BLAKE3 hash only after the receiving save callback succeeds. The sender reports a peer's acknowledgment, not independent proof of storage or factual truth. Missing receipt is distinct from failed import; no automatic resend. Updated servers still accept legacy NEXBND01 clients without receipts; updated mobile receivers require a v0.94 server. CLI serve-confirmed-bundle FILE PROFILE CLIENT_PIN and receive-confirmed-bundle PROFILE SERVER_PIN OUT exercise the new path; desktop receipt confirms file saving, not import into history. Linux integration checks successful save and refusal of an existing output. Versions aligned to 0.94.0.

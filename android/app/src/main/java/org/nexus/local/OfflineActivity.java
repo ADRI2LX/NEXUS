@@ -195,8 +195,8 @@ public final class OfflineActivity extends Activity {
             new Thread(()->{
                 String result;
                 try{
-                    NativeCompute.library(getFilesDir(),"serve-bundle",id,profile,approved);
-                    result=tr("Document transmitted. Confirm import on receiver.","Document transmis. Confirmez l’importation sur le destinataire.");
+                    org.json.JSONObject receipt=new org.json.JSONObject(NativeCompute.library(getFilesDir(),"serve-bundle",id,profile,approved));
+                    result=receipt.getBoolean("receiver_save_reported")?tr("Receiver reports verified save.","Le destinataire confirme une sauvegarde vérifiée."):tr("Document transmitted; save not confirmed.","Document transmis ; sauvegarde non confirmée.");
                 }catch(Exception e){result=tr("Share ended: timeout, rejected connection or unavailable profile","Partage terminé : délai dépassé, connexion refusée ou profil indisponible");}
                 final String display=result;
                 runOnUiThread(()->{if(!isDestroyed()&&dialog.isShowing()){status.setText(display);dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(true);dialog.setCancelable(true);}});
@@ -382,7 +382,7 @@ public final class OfflineActivity extends Activity {
     private void updateDialog(){
         LinearLayout panel=column();
         String version;
-        try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){version="0.93.0";}
+        try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){version="0.94.0";}
         final String current=version;
         label(panel,tr("Installed version: ","Version installée : ")+current,16,INK,true);
         label(panel,tr("Verify a signed release manifest with a fingerprint obtained independently. This does not verify or install the APK.","Vérifiez un manifeste signé avec une empreinte obtenue indépendamment. Cela ne vérifie ni n’installe l’APK."),14,MUTED,false);

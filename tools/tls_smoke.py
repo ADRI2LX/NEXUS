@@ -301,6 +301,21 @@ def main(binary):
             finally:
                 if server.poll() is None:server.kill();server.wait()
         assert run("serve-profile-bundle","selected-batch.json","sender-profile.json","invalid",check=False).returncode!=0
+        for out,expected in [("confirmed.json",True),("confirmed.json",False)]:
+            address=fresh_address();write_profile(address)
+            profile=json.loads((root/"sender-profile.json").read_text());profile["bind"]=address
+            (root/"sender-profile.json").write_text(json.dumps(profile),encoding="utf-8")
+            with subprocess.Popen([binary,"serve-confirmed-bundle","selected-batch.json","sender-profile.json",client_pin],cwd=root,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True) as server:
+                try:
+                    assert server.stderr.readline().strip()=="Ready for one approved connection"
+                    r=run("receive-confirmed-bundle","transfer-profile.json",pin,out,check=False)
+                    stdout,_=server.communicate(timeout=15)
+                    assert server.returncode==0
+                    assert json.loads(stdout)["receiver_save_reported"]==expected
+                    assert (r.returncode==0)==expected
+                    if expected:assert json.loads(r.stdout)["receipt_sent"]
+                finally:
+                    if server.poll() is None:server.kill();server.wait()
         transfer("direct-wrong-server","0"*64,client_pin,expected=False)
         transfer("direct-wrong-client",pin,"0"*64,expected=False)
         transfer("direct-wrong-name",pin,client_pin,"wrong.invalid",False)
