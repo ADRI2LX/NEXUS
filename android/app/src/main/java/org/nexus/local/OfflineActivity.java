@@ -163,7 +163,6 @@ public final class OfflineActivity extends Activity {
                 }).show();
         }catch(Exception e){Toast.makeText(this,tr("Invalid or oversized backup","Sauvegarde invalide ou trop volumineuse"),Toast.LENGTH_LONG).show();}
     }
-    private android.util.AtomicFile capsuleFile(){return new android.util.AtomicFile(new java.io.File(getFilesDir(),"signed-text.json"));}
     private static byte[] boundedCapsule(java.io.InputStream in) throws java.io.IOException {
         if(in==null)throw new java.io.IOException("No input");
         java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream();
@@ -181,13 +180,44 @@ public final class OfflineActivity extends Activity {
         new AlertDialog.Builder(this).setTitle(tr("Signed knowledge","Connaissance signée")).setView(scroll).setPositiveButton(tr("Close","Fermer"),null).show();
     }
     private void openCapsule(){
-        try(java.io.InputStream in=capsuleFile().openRead()){showCapsule(NativeCompute.inspect(boundedCapsule(in)));}
-        catch(Exception e){Toast.makeText(this,tr("No valid saved signed document","Aucun document signé valide enregistré"),Toast.LENGTH_LONG).show();}
+        LinearLayout panel=column();
+        label(panel,tr("Signed local library · up to 128 documents","Bibliothèque signée locale · 128 documents maximum"),16,INK,true);
+        EditText search=field(panel,tr("Search titles","Rechercher les titres"),"",200);
+        LinearLayout rows=column();panel.addView(rows);
+        ScrollView scroll=new ScrollView(this);scroll.addView(panel);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(tr("Signed knowledge","Connaissances signées")).setView(scroll).setPositiveButton(tr("Close","Fermer"),null).create();
+        TextView status=label(rows,tr("Verifying library…","Vérification de la bibliothèque…"),14,MUTED,false);
+        dialog.show();
+        new Thread(()->{
+            try{
+                org.json.JSONArray entries=new org.json.JSONArray(NativeCompute.library(getFilesDir(),"list","",""));
+                runOnUiThread(()->{
+                    if(isDestroyed()||!dialog.isShowing())return;
+                    Runnable render=()->{
+                        rows.removeAllViews();
+                        String q=search.getText().toString().toLowerCase(java.util.Locale.ROOT);
+                        int count=0;
+                        for(int i=0;i<entries.length();i++){
+                            org.json.JSONObject entry=entries.optJSONObject(i);if(entry==null)continue;
+                            String title=entry.optString("title"),id=entry.optString("id");
+                            if(!title.toLowerCase(java.util.Locale.ROOT).contains(q))continue;
+                            count++;
+                            button(rows,title.isEmpty()?id:title,()->{
+                                try{showCapsule(new org.json.JSONObject(NativeCompute.library(getFilesDir(),"read",id,"")));}
+                                catch(Exception e){Toast.makeText(this,tr("Verification failed","Vérification échouée"),Toast.LENGTH_LONG).show();}
+                            });
+                        }
+                        if(count==0)label(rows,tr("No matching documents","Aucun document correspondant"),14,MUTED,false);
+                    };
+                    button(panel,tr("Search","Rechercher"),render);render.run();
+                });
+            }catch(Exception e){runOnUiThread(()->{if(!isDestroyed()&&dialog.isShowing())status.setText(tr("Library unavailable or integrity check failed","Bibliothèque indisponible ou contrôle d’intégrité échoué"));});}
+        },"nexus-signed-library").start();
     }
     private void updateDialog(){
         LinearLayout panel=column();
         String version;
-        try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){version="0.78.0";}
+        try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){version="0.80.0";}
         final String current=version;
         label(panel,tr("Installed version: ","Version installée : ")+current,16,INK,true);
         label(panel,tr("Verify a signed release manifest with a fingerprint obtained independently. This does not verify or install the APK.","Vérifiez un manifeste signé avec une empreinte obtenue indépendamment. Cela ne vérifie ni n’installe l’APK."),14,MUTED,false);
@@ -286,7 +316,7 @@ public final class OfflineActivity extends Activity {
         button(root,tr("Arithmetic laboratory","Laboratoire arithmétique"),this::computeDialog);
         button(root,tr("Discover local peer","Découvrir un appareil local"),this::peerDialog);
         button(root,tr("Import signed text","Importer un texte signé"),()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),CAPSULE));
-        button(root,tr("Read saved signed text","Lire le texte signé enregistré"),this::openCapsule);
+        button(root,tr("Signed knowledge library","Bibliothèque des connaissances signées"),this::openCapsule);
         button(root,tr("Application updates","Mises à jour"),this::updateDialog);
         label(root,tr("Library care","Gestion de la bibliothèque"),18,INK,true);
         button(root,tr("Back up documents","Sauvegarder les documents"),this::backupPicker);
@@ -377,11 +407,10 @@ public final class OfflineActivity extends Activity {
             if(result==RESULT_OK&&data!=null&&data.getData()!=null){
                 try(java.io.InputStream in=getContentResolver().openInputStream(data.getData())){
                     byte[] bytes=boundedCapsule(in);org.json.JSONObject doc=NativeCompute.inspect(bytes);
-                    new AlertDialog.Builder(this).setTitle(tr("Save verified signed text?","Enregistrer le texte signé vérifié ?")).setMessage(tr("Replaces the previously saved signed capsule. Drafts are unchanged.","Remplace la capsule signée précédente. Les brouillons restent inchangés."))
+                    new AlertDialog.Builder(this).setTitle(tr("Save verified signed text?","Enregistrer le texte signé vérifié ?")).setMessage(tr("Adds this signed document without replacing existing knowledge. Duplicates are ignored.","Ajoute ce document signé sans remplacer les connaissances existantes. Les doublons sont ignorés."))
                     .setNegativeButton(tr("Cancel","Annuler"),null).setPositiveButton(tr("Save","Enregistrer"),(d,w)->{
-                        android.util.AtomicFile f=capsuleFile();java.io.FileOutputStream out=null;
-                        try{out=f.startWrite();out.write(bytes);f.finishWrite(out);out=null;showCapsule(doc);}
-                        catch(Exception e){if(out!=null)f.failWrite(out);Toast.makeText(this,tr("Save failed","Enregistrement échoué"),Toast.LENGTH_LONG).show();}
+                        try{NativeCompute.library(getFilesDir(),"import","",new String(bytes,StandardCharsets.UTF_8));showCapsule(doc);}
+                        catch(Exception e){Toast.makeText(this,tr("Save failed","Enregistrement échoué"),Toast.LENGTH_LONG).show();}
                     }).show();
                 }catch(Exception e){Toast.makeText(this,tr("Invalid signed capsule","Capsule signée invalide"),Toast.LENGTH_LONG).show();}
             }return;

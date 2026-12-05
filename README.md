@@ -326,3 +326,6 @@ The v0.78 web/desktop Updates page verifies a manually supplied manifest using t
 
 ## v0.79: shared immutable mobile capsule store
 A shared Rust store retains up to 128 signed text capsules, addressed by original revision ID, with verified reads, no-clobber writes and duplicate suppression. The legacy single capsule is migrated idempotently and retained. App-private root supplied only by trusted native code. No encryption, full ancestry verification or concurrent writers; a corrupted capsule blocks listing rather than being hidden. Tests cover migration, reopen, deduplication and tamper rejection. Native UI integration follows.
+
+## v0.80: native multi-document signed libraries
+Android/iOS show the shared immutable capsule library, title search, confirmed no-clobber import and reverified reads. Up to 128 signed text capsules (512 KiB each); the v0.78 single capsule migrates without deletion. The previous drafts and signed release checks remain separate. Mobile app versions advance to 0.80.0. No full graph sync, attachment support, export of the entire mobile library, encryption or automatic app installation yet. Physical device validation is pending.

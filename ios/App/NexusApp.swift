@@ -65,7 +65,7 @@ struct LibraryScreen: View {
                     Toggle("Tri alphabétique", isOn: $alphabetical)
                     Button("Sauvegarder en JSON") { exportWarning = true }.disabled(library == nil)
                     Button("Restaurer une sauvegarde") { importing = true }.disabled(library == nil)
-                    Text("Format de brouillons compatible avec NEXUS Android. La lecture d’une capsule signée est disponible séparément ; la synchronisation complète et l’IA restent à intégrer.").font(.footnote).foregroundStyle(.secondary)
+                    Text("Format de brouillons compatible avec NEXUS Android. La bibliothèque signée est disponible séparément ; la synchronisation complète et l’IA restent à intégrer.").font(.footnote).foregroundStyle(.secondary)
                 }
             }
             .navigationTitle("Nexus")

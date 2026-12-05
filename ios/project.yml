@@ -12,8 +12,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.nexus.local.ios
-        MARKETING_VERSION: "0.78.0"
-        CURRENT_PROJECT_VERSION: "78"
+        MARKETING_VERSION: "0.80.0"
+        CURRENT_PROJECT_VERSION: "80"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Nexus
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: Discover NEXUS devices on your local network when requested.

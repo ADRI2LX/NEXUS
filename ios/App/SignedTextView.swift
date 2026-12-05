@@ -1,37 +1,53 @@
 import SwiftUI
 import UniformTypeIdentifiers
 struct SignedTextView: View {
-    struct Document: Decodable {
-        let id: String; let title: String; let text: String; let author: String
-    }
+    struct Document: Decodable { let id: String; let title: String; let text: String; let author: String }
+    struct Entry: Decodable, Identifiable { let id: String; let title: String; let author: String }
+    @State private var entries: [Entry] = []
     @State private var document: Document?
     @State private var pending: Data?
     @State private var importing = false
     @State private var confirm = false
     @State private var message = ""
-    private func path() throws -> URL {
+    @State private var query = ""
+    @State private var busy = false
+    private static func request(_ action: String, id: String = "", capsule: String = "") throws -> Data {
         let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true).appendingPathComponent("Nexus", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        return root.appendingPathComponent("signed-text.json")
-    }
-    private func inspect(_ data: Data) throws -> Document {
+        let data = try JSONSerialization.data(withJSONObject: ["root":root.path,"action":action,"id":id,"capsule":capsule])
+        guard data.count <= 2097152 else { throw DraftError.invalid }
         let input = Array(data)
-        guard !input.isEmpty, input.count <= 524288 else { throw DraftError.invalid }
-        var output = [UInt8](repeating: 0, count: 524288)
+        var output = [UInt8](repeating: 0, count: 2097152)
         let count = input.withUnsafeBufferPointer { source in
-            output.withUnsafeMutableBufferPointer { dest in
-                nexus_inspect_capsule(source.baseAddress, source.count, dest.baseAddress, dest.count)
-            }
+            output.withUnsafeMutableBufferPointer { dest in nexus_signed_library(source.baseAddress,source.count,dest.baseAddress,dest.count) }
         }
-        guard count > 0, count <= 524288 else { throw DraftError.invalid }
-        return try JSONDecoder().decode(Document.self, from: Data(output.prefix(Int(count))))
+        guard count > 0, count <= 2097152 else { throw DraftError.invalid }
+        return Data(output.prefix(Int(count)))
+    }
+    private func load() async {
+        busy = true
+        defer { busy = false }
+        do {
+            let data = try await Task.detached { try Self.request("list") }.value
+            entries = try JSONDecoder().decode([Entry].self,from:data)
+            message = "\(entries.count) / 128 documents"
+        } catch { message = "Bibliothèque indisponible ou contrôle d’intégrité échoué." }
     }
     var body: some View {
         Form {
             Section {
-                Button("Importer un texte signé") { importing = true }
-                Text("Une capsule signée conservée localement. La signature et le contenu sont vérifiés, pas la vérité des affirmations ni les ancêtres absents.").font(.footnote)
+                Button("Importer un texte signé") { importing = true }.disabled(busy)
+                Text("Bibliothèque locale immuable. Chaque lecture vérifie la signature et le contenu, pas la vérité ni les ancêtres absents.").font(.footnote)
                 Text(message).font(.caption)
+                TextField("Rechercher les titres",text:$query)
+            }
+            Section("Documents signés") {
+                ForEach(entries.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }) { entry in
+                    Button(entry.title.isEmpty ? entry.id : entry.title) {
+                        do { document = try JSONDecoder().decode(Document.self,from:Self.request("read",id:entry.id)) }
+                        catch { message = "Signature ou contenu invalide." }
+                    }.disabled(busy)
+                }
             }
             if let document {
                 Section(document.title) {
@@ -40,31 +56,26 @@ struct SignedTextView: View {
                     Text(document.id).font(.caption).textSelection(.enabled)
                 }
             }
-        }.navigationTitle("Connaissance signée")
-        .task {
-            do { let url = try path(); if FileManager.default.fileExists(atPath: url.path) { document = try inspect(DraftLibrary.read(url, limit: 524288)) } }
-            catch { message = "Capsule enregistrée invalide." }
-        }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
+        }.navigationTitle("Connaissances signées")
+        .task { await load() }
+        .fileImporter(isPresented:$importing,allowedContentTypes:[.json]) { result in
             do {
-                let url = try result.get(); let access = url.startAccessingSecurityScopedResource()
+                let url = try result.get();let access=url.startAccessingSecurityScopedResource()
                 defer { if access { url.stopAccessingSecurityScopedResource() } }
-                let data = try DraftLibrary.read(url, limit: 524288)
-                _ = try inspect(data); pending = data; confirm = true
-            } catch { message = "Capsule invalide ou illisible." }
+                pending=try DraftLibrary.read(url,limit:524288);confirm=true
+            } catch { message="Capsule illisible." }
         }
-        .confirmationDialog("Remplacer la capsule signée enregistrée ?", isPresented: $confirm) {
-            Button("Enregistrer") {
+        .confirmationDialog("Ajouter et vérifier ce document signé ?",isPresented:$confirm) {
+            Button("Importer sans écraser") {
                 do {
-                    if let data = pending {
-                        let next = try inspect(data)
-                        try data.write(to: path(), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-                        document = next; message = "Signature vérifiée."
-                    }
-                } catch { message = "Enregistrement impossible." }
-                pending = nil
+                    if let data=pending,let capsule=String(data:data,encoding:.utf8) {
+                        _=try Self.request("import",capsule:capsule)
+                        Task { await load() }
+                    } else { message="Capsule invalide." }
+                } catch { message="Capsule invalide, bibliothèque pleine ou enregistrement impossible." }
+                pending=nil
             }
-            Button("Annuler", role: .cancel) { pending = nil }
+            Button("Annuler",role:.cancel) { pending=nil }
         }
     }
 }
