@@ -681,6 +681,93 @@ pub fn rekey_copy(path:&Path,password:&[u8],output:&Path,new_password:&[u8])->io
     Ok(session.report)
 }
 
+/// Independently retained reference snapshots permit loss/rollback detection.
+/// They are not a trusted monotonic counter and must be stored separately.
+#[derive(Debug,Serialize)]
+pub struct CheckpointReport{
+    pub ciphertext_blake3:String,
+    pub library:Report,
+}
+fn authenticated_checkpoint(ciphertext:&[u8],password:&[u8])->io::Result<CheckpointReport>{
+    let plain=backup::open(ciphertext,password)?;
+    let report=validate(&parse(&plain)?,plain.len())?;
+    Ok(CheckpointReport{ciphertext_blake3:blake3::hash(ciphertext).to_hex().to_string(),library:report})
+}
+fn copy_verified_ciphertext(source:&Path,password:&[u8],output:&Path,expected:Option<&str>)->io::Result<CheckpointReport>{
+    let target=new_path(output)?;
+    let ciphertext=read_envelope(source)?;
+    let report=authenticated_checkpoint(&ciphertext,password)?;
+    if let Some(pin)=expected{
+        if !valid_id(pin)||report.ciphertext_blake3!=pin{return Err(invalid("checkpoint fingerprint mismatch"));}
+    }
+    let mut tmp=tempfile::NamedTempFile::new_in(parent(&target))?;
+    tmp.write_all(&ciphertext)?;tmp.as_file().sync_all()?;
+    // Read back the staged encrypted file, without a plaintext disk copy.
+    if read_envelope(tmp.path())?!=ciphertext{return Err(invalid("checkpoint write verification failed"));}
+    tmp.persist_noclobber(&target).map_err(|e|e.error)?;
+    Ok(report)
+}
+pub fn checkpoint(source:&Path,password:&[u8],output:&Path)->io::Result<CheckpointReport>{
+    copy_verified_ciphertext(source,password,output,None)
+}
+pub fn recover(checkpoint:&Path,password:&[u8],output:&Path,expected:&str)->io::Result<CheckpointReport>{
+    copy_verified_ciphertext(checkpoint,password,output,Some(expected))
+}
+#[derive(Debug,Serialize)]
+pub struct ContinuityReport{
+    pub reference_ciphertext_blake3:String,
+    pub current_ciphertext_blake3:String,
+    pub missing_objects:usize,pub missing_revisions:usize,
+    pub added_objects:usize,pub added_revisions:usize,
+    pub preserves_reference:bool,
+    pub same_history:bool,
+    pub reference:Report,pub current:Report,
+}
+fn compare_records(reference:&Entries<'_>,current:&Entries<'_>)->io::Result<(usize,usize)>{
+    let mut missing=0;
+    for (&id,&data) in reference{
+        match current.get(id){
+            None=>missing+=1,
+            Some(&other) if other!=data=>return Err(invalid("conflicting immutable content")),
+            Some(_)=>{},
+        }
+    }
+    let added=current.keys().filter(|id|!reference.contains_key(**id)).count();
+    Ok((missing,added))
+}
+pub fn continuity(current:&Path,current_password:&[u8],reference:&Path,reference_password:&[u8],expected:&str)->io::Result<ContinuityReport>{
+    let rc=read_envelope(reference)?;
+    let reference_ciphertext_blake3=blake3::hash(&rc).to_hex().to_string();
+    if !valid_id(expected)||reference_ciphertext_blake3!=expected{return Err(invalid("checkpoint fingerprint mismatch"));}
+    let rp=backup::open(&rc,reference_password)?;
+    let rs=parse(&rp)?;
+    let reference=validate(&rs,rp.len())?;
+    let cc=read_envelope(current)?;
+    let current_ciphertext_blake3=blake3::hash(&cc).to_hex().to_string();
+    let cp=backup::open(&cc,current_password)?;
+    let cs=parse(&cp)?;
+    let current=validate(&cs,cp.len())?;
+    let (missing_objects,added_objects)=compare_records(&rs.objects,&cs.objects)?;
+    let (missing_revisions,added_revisions)=compare_records(&rs.revisions,&cs.revisions)?;
+    let preserves_reference=missing_objects==0&&missing_revisions==0;
+    Ok(ContinuityReport{reference_ciphertext_blake3,current_ciphertext_blake3,missing_objects,missing_revisions,
+        added_objects,added_revisions,preserves_reference,
+        same_history:preserves_reference&&added_objects==0&&added_revisions==0,reference,current})
+}
+pub fn checkpoint_interactive(source:&Path,output:&Path)->io::Result<CheckpointReport>{
+    let password=Zeroizing::new(rpassword::prompt_password("Library vault passphrase: ")?);
+    checkpoint(source,password.as_bytes(),output)
+}
+pub fn recover_interactive(source:&Path,output:&Path,pin:&str)->io::Result<CheckpointReport>{
+    let password=Zeroizing::new(rpassword::prompt_password("Checkpoint passphrase: ")?);
+    recover(source,password.as_bytes(),output,pin)
+}
+pub fn continuity_interactive(current:&Path,reference:&Path,pin:&str)->io::Result<ContinuityReport>{
+    let first=Zeroizing::new(rpassword::prompt_password("Current vault passphrase: ")?);
+    let second=Zeroizing::new(rpassword::prompt_password("Reference checkpoint passphrase: ")?);
+    continuity(current,first.as_bytes(),reference,second.as_bytes(),pin)
+}
+
 pub fn attachment_interactive(path:&Path,key_path:&Path,input:&Path,title:&str,parents:Vec<String>)->io::Result<PublicationReport>{
     if !fs::symlink_metadata(input)?.is_file(){return Err(invalid("attachment must be a regular file"));}
     let mut data=Zeroizing::new(Vec::new());
@@ -1021,5 +1108,39 @@ mod tests{
         assert!(!merge_selection(&dv,PASS,&sv,PASS,&plan.selection_approval_blake3,&heads).unwrap().changed);
         assert_eq!(fs::read(&dv).unwrap(),after);
         assert_eq!(fs::read(&sv).unwrap(),source_before);
+    }
+
+    #[test]
+    fn checkpoints_detect_history_loss_and_recover_without_plaintext(){
+        let t=tempfile::tempdir().unwrap();
+        let root=t.path().join("library");let h=library(&root);
+        let key=SigningKey::from_bytes(&[51;32]);
+        let first=publish(&h,&key,"reference evidence",vec![]);
+        let vault=t.path().join("vault.nxl");create(&root,&vault,PASS).unwrap();
+        let old=t.path().join("old.nxl");let initial=checkpoint(&vault,PASS,&old).unwrap();
+        assert_eq!(fs::read(&old).unwrap(),fs::read(&vault).unwrap());
+        assert!(checkpoint(&vault,PASS,&old).is_err());
+        let request=Publication{title:"Second revision".into(),text:"new evidence".into(),parents:vec![first],sources:vec![]};
+        let added=super::publish(&vault,PASS,&key,&request).unwrap();
+        let newer=t.path().join("newer.nxl");let latest=checkpoint(&vault,PASS,&newer).unwrap();
+        let grown=continuity(&vault,PASS,&old,PASS,&initial.ciphertext_blake3).unwrap();
+        assert!(grown.preserves_reference);assert!(!grown.same_history);assert_eq!(grown.added_revisions,1);
+        let rollback=continuity(&old,PASS,&newer,PASS,&latest.ciphertext_blake3).unwrap();
+        assert!(!rollback.preserves_reference);assert_eq!(rollback.missing_revisions,1);
+        assert!(continuity(&old,PASS,&newer,PASS,&initial.ciphertext_blake3).is_err());
+        let recovered=t.path().join("recovered.nxl");
+        assert!(recover(&newer,PASS,&recovered,&initial.ciphertext_blake3).is_err());
+        assert!(!recovered.exists());
+        assert!(recover(&newer,b"wrong checkpoint password",&recovered,&latest.ciphertext_blake3).is_err());
+        assert!(!recovered.exists());
+        recover(&newer,PASS,&recovered,&latest.ciphertext_blake3).unwrap();
+        assert_eq!(fs::read(&recovered).unwrap(),fs::read(&newer).unwrap());
+        assert!(recover(&newer,PASS,&recovered,&latest.ciphertext_blake3).is_err());
+        assert!(ReadSession::open(&recovered,PASS).unwrap().read(&added.revision_id).is_ok());
+        assert!(continuity(&recovered,PASS,&newer,PASS,&latest.ciphertext_blake3).unwrap().same_history);
+        let mut damaged=fs::read(&newer).unwrap();let last=damaged.len()-1;damaged[last]^=1;
+        fs::write(&newer,damaged).unwrap();
+        assert!(recover(&newer,PASS,&t.path().join("bad.nxl"),&latest.ciphertext_blake3).is_err());
+        assert!(!t.path().join("bad.nxl").exists());
     }
 }
