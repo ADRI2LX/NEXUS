@@ -42,7 +42,7 @@ def export_bundle(binary,library,output):
         with zipfile.ZipFile(temporary,"w",compression=zipfile.ZIP_STORED) as archive:
             for path,name in entries:
                 archive.write(path,name)
-        with temporary.open("rb") as handle:
+        with temporary.open("r+b") as handle:
             os.fsync(handle.fileno())
         os.link(temporary,output)
     finally:

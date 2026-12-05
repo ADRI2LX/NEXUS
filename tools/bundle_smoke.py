@@ -18,6 +18,11 @@ def main(binary):
         revision=bundle.command(binary,"publish",source,key,"Lesson",lesson).strip()
         archive=root/"library.nexus.zip"
         assert bundle.export_bundle(binary,source,archive)==2
+        original_bytes=archive.read_bytes()
+        try:bundle.export_bundle(binary,source,archive)
+        except FileExistsError:pass
+        else:raise AssertionError("existing archive overwritten")
+        assert archive.read_bytes()==original_bytes
         assert "Imported 1 revisions" in bundle.import_bundle(binary,archive,dest)
         assert "Imported 0 revisions" in bundle.import_bundle(binary,archive,dest)
         assert "Offline educational knowledge" in bundle.command(binary,"read-document",dest,revision)

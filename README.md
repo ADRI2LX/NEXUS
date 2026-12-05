@@ -244,3 +244,6 @@ Use nexus preview-mobile backup.json to review mobile drafts, then nexus import-
 
 ## v0.55: shared cross-platform validation
 A common multilingual mobile draft fixture is checked by Rust, Android and Swift. Android rejects embedded NUL in drafts. Windows portable CI selects the .exe explicitly. Android and iOS version metadata is aligned with the engine version. See docs/product-readiness.md for release gates, supported scope and evidence still required; a CI pass alone is not a production certification.
+
+## v0.56: portable bundle durability fix
+Windows CI exposed a bad file descriptor while flushing a ZIP opened read-only. The exporter now opens the completed temporary archive with write access before fsync. No-clobber publication remains enforced using a hard link on supported filesystems (e.g. NTFS); unsupported filesystems fail safely. The integration test also verifies that a second export cannot overwrite an existing archive.
