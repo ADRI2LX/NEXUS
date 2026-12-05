@@ -9,7 +9,7 @@ This is a living scope ledger, not a completion percentage. Implemented means so
 | Truth | signature, source provenance, quotation checks, local ancestry and excerpts | source credibility and evidence review, contradiction workflows; never equate signature with factual truth |
 | Verify | bounded WASM PC, exact portable integer/rational science | symbolic/numerical tools, units, graphical scientific views, reproducible mobile experiments |
 | IDE | local projects and history | real code editing/LSP, sandboxed tools, debugger, collaboration; subordinate to knowledge mission |
-| Security | protected author keys, encrypted backups, private CA/pins, explicit approval | active library encryption, secure hardware-backed key storage, recovery/key rotation, external audit |
+| Security | protected author keys and encrypted identity recovery, encrypted backups, private CA/pins, explicit approval | active library encryption, secure hardware-backed key storage, key rotation, external audit |
 | Multimedia | PC document ingestion, optional OCR/metadata | native PDF/media, signed attachments, real multimodal models |
 | Language | phrasebook, optional PC translation engine | measured multilingual model quality, native speech/translation |
 | Design | responsive local workspace, Android/iOS native screens | coherent navigation, accessibility, responsive device tests, localization |

@@ -14,6 +14,7 @@ struct AuthorView: View {
                 SecureField("Phrase secrète",text:$pass)
                 SecureField("Confirmer pour créer une identité",text:$confirmation)
                 Button("Créer mon identité") { perform(true) }.disabled(busy)
+                NavigationLink("Sauvegarder ou restaurer mon identité") { AuthorRecoveryView() }.disabled(busy)
             }
             Section("Connaissance signée") {
                 if !parent.isEmpty { Text("Parent : "+parent).font(.caption) }

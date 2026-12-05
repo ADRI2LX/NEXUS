@@ -26,6 +26,8 @@ fn library_json(input:&[u8])->Option<Vec<u8>>{
     let store=nexus_knowledge::store::Store::open(&base.join("signed-library")).ok()?;
     store.migrate(&base.join("signed-text.json")).ok()?;
     let result=match r["action"].as_str()?{
+        "author-export"=>serde_json::to_value(nexus_knowledge::author::export_identity(&base.join("author-key.enc"),r["client_pin"].as_str()?.as_bytes()).ok()?).ok()?,
+        "author-restore"=>serde_json::json!({"fingerprint":nexus_knowledge::author::restore_identity(&base.join("author-key.enc"),r["capsule"].as_str()?.as_bytes(),r["client_pin"].as_str()?.as_bytes(),r["id"].as_str()?).ok()?}),
         "author-create"=>serde_json::json!({"fingerprint":nexus_knowledge::author::create(&base.join("author-key.enc"),r["client_pin"].as_str()?.as_bytes()).ok()?}),
         "author-inspect"=>serde_json::json!({"fingerprint":nexus_knowledge::author::fingerprint(&base.join("author-key.enc"),r["client_pin"].as_str()?.as_bytes()).ok()?}),
         "author-publish"=>{

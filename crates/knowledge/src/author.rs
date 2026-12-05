@@ -19,11 +19,37 @@ pub fn create(path:&Path,pass:&[u8])->io::Result<String>{
 fn load(path:&Path,pass:&[u8])->io::Result<SigningKey>{
     if !fs::symlink_metadata(path)?.is_file(){return Err(invalid("invalid identity file"));}
     let mut data=Vec::new();fs::File::open(path)?.take(113).read_to_end(&mut data)?;
+    decode(&data,pass)
+}
+fn decode(data:&[u8],pass:&[u8])->io::Result<SigningKey>{
     if data.len()!=112{return Err(invalid("invalid identity envelope"));}
-    let plain=backup::open(&data,pass)?;
+    let plain=backup::open(data,pass)?;
     if plain.len()!=48||!plain.starts_with(DOMAIN){return Err(invalid("wrong identity domain"));}
     let seed:&[u8;32]=plain[16..].try_into().map_err(|_|invalid("identity length"))?;
     Ok(SigningKey::from_bytes(seed))
+}
+#[derive(serde::Serialize,serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Recovery{format:String,fingerprint:String,encrypted:Vec<u8>}
+/// Return only the encrypted envelope, after authenticating the existing key.
+pub fn export_identity(path:&Path,pass:&[u8])->io::Result<Recovery>{
+    if !fs::symlink_metadata(path)?.is_file(){return Err(invalid("invalid identity file"));}
+    let mut encrypted=Vec::new();fs::File::open(path)?.take(113).read_to_end(&mut encrypted)?;
+    let key=decode(&encrypted,pass)?;
+    Ok(Recovery{format:"nexus-author-recovery-v1".into(),fingerprint:blake3::hash(&key.verifying_key().to_bytes()).to_hex().to_string(),encrypted})
+}
+/// Restore only into an empty identity slot. Independently compare the original pin.
+pub fn restore_identity(path:&Path,input:&[u8],pass:&[u8],expected:&str)->io::Result<String>{
+    if input.len()>4096||!crate::valid_id(expected){return Err(invalid("invalid recovery request"));}
+    match fs::symlink_metadata(path){Ok(_)=>return Err(invalid("identity already exists")),Err(e) if e.kind()==io::ErrorKind::NotFound=>{},Err(e)=>return Err(e)}
+    let r:Recovery=serde_json::from_slice(input).map_err(io::Error::other)?;
+    if r.format!="nexus-author-recovery-v1"||r.fingerprint!=expected{return Err(invalid("wrong recovery identity"));}
+    let key=decode(&r.encrypted,pass)?;
+    let actual=blake3::hash(&key.verifying_key().to_bytes()).to_hex().to_string();
+    if actual!=expected{return Err(invalid("recovered key fingerprint mismatch"));}
+    let mut tmp=tempfile::NamedTempFile::new_in(path.parent().ok_or_else(||invalid("missing parent"))?)?;
+    tmp.write_all(&r.encrypted)?;tmp.as_file().sync_all()?;tmp.persist_noclobber(path).map_err(|e|e.error)?;
+    Ok(actual)
 }
 pub fn fingerprint(path:&Path,pass:&[u8])->io::Result<String>{
     Ok(blake3::hash(&load(path,pass)?.verifying_key().to_bytes()).to_hex().to_string())
@@ -54,5 +80,16 @@ mod tests{
         assert!(store.ancestry(&child).unwrap().ancestry_complete);
         assert!(publish(&store,&path,b"wrong passphrase","Invalid","Text",None).is_err());
         assert_eq!(store.list().unwrap().len(),2);
+        let recovery=serde_json::to_vec(&export_identity(&path,pass).unwrap()).unwrap();
+        let restored=t.path().join("restored");
+        assert!(restore_identity(&restored,&recovery,b"wrong passphrase",&author).is_err());
+        assert!(restore_identity(&restored,&recovery,pass,&"0".repeat(64)).is_err());
+        assert!(!restored.exists());
+        assert_eq!(restore_identity(&restored,&recovery,pass,&author).unwrap(),author);
+        assert!(restore_identity(&restored,&recovery,pass,&author).is_err());
+        let next=publish(&store,&restored,pass,"Continued","Same author",Some(&child)).unwrap();
+        assert_eq!(store.read(&next).unwrap().author,author);
+        let mut damaged:Recovery=serde_json::from_slice(&recovery).unwrap();damaged.encrypted[70]^=1;
+        assert!(restore_identity(&t.path().join("damaged"),&serde_json::to_vec(&damaged).unwrap(),pass,&author).is_err());
     }
 }

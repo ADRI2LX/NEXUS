@@ -31,7 +31,7 @@ public final class OfflineActivity extends Activity {
     private LinearLayout root,results;
     private EditText query;
     private String pendingExport;
-    private static final int EXPORT=41, IMPORT=42, BACKUP=43, RESTORE=44, CAPSULE=45, BUNDLE_IMPORT=46, BUNDLE_EXPORT=47, TRANSFER_PROFILE=48, SENDER_PROFILE=49, ENCRYPTED_RESTORE=50, UPDATE_PACKAGE=51, LEARNING_PLAN=52;
+    private static final int EXPORT=41, IMPORT=42, BACKUP=43, RESTORE=44, CAPSULE=45, BUNDLE_IMPORT=46, BUNDLE_EXPORT=47, TRANSFER_PROFILE=48, SENDER_PROFILE=49, ENCRYPTED_RESTORE=50, UPDATE_PACKAGE=51, LEARNING_PLAN=52, AUTHOR_RESTORE=53;
     private String pendingUpdateManifest,pendingUpdateSigner,pendingUpdateVersion;
     private String selectedForSend;
     private byte[] pendingSignedBundle;
@@ -293,6 +293,36 @@ public final class OfflineActivity extends Activity {
         ScrollView scroll=new ScrollView(this);scroll.addView(panel);
         new AlertDialog.Builder(this).setTitle(tr("Signed knowledge","Connaissance signée")).setView(scroll).setPositiveButton(tr("Close","Fermer"),null).show();
     }
+    private void authorRecovery(String recovery){
+        boolean restore=recovery!=null;
+        LinearLayout panel=column();
+        label(panel,tr("Encrypted identity backup. Keep the file private and record your fingerprint separately. Restoration never replaces an existing author key. A lost passphrase cannot be recovered.","Sauvegarde chiffrée d’identité. Gardez le fichier privé et notez séparément votre empreinte. La restauration ne remplace jamais une clé existante. Une phrase secrète perdue ne peut être récupérée."),14,MUTED,false);
+        EditText pass=field(panel,tr("Original passphrase","Phrase secrète originale"),"",256);pass.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        EditText pin=restore?field(panel,tr("Original trusted fingerprint","Empreinte originale de confiance"),"",64):null;
+        TextView status=label(panel,"",14,INK,false);status.setTextIsSelectable(true);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(tr("Author identity recovery","Récupération d’identité")).setView(panel).setPositiveButton(restore?tr("Restore","Restaurer"):tr("Export","Exporter"),null).setNegativeButton(tr("Close","Fermer"),null).create();
+        dialog.show();
+        dialog.getButton(-1).setOnClickListener(v->{
+            String secret=pass.getText().toString(),expected=restore?pin.getText().toString().trim():"";
+            if(secret.getBytes(StandardCharsets.UTF_8).length<12||(restore&&!expected.matches("[0-9a-f]{64}"))){status.setText(tr("Invalid passphrase or fingerprint","Phrase ou empreinte invalide"));return;}
+            pass.setText("");dialog.getButton(-1).setEnabled(false);dialog.getButton(-2).setEnabled(false);dialog.setCancelable(false);
+            new Thread(()->{
+                try{
+                    String json=NativeCompute.library(getFilesDir(),restore?"author-restore":"author-export",expected,restore?recovery:"",secret);
+                    String fingerprint=new org.json.JSONObject(json).getString("fingerprint");
+                    runOnUiThread(()->{
+                        if(isDestroyed()||!dialog.isShowing())return;
+                        status.setText(tr("Author fingerprint: ","Empreinte d’auteur : ")+fingerprint);
+                        dialog.getButton(-2).setEnabled(true);dialog.setCancelable(true);
+                        if(!restore){
+                            pendingSignedBundle=json.getBytes(StandardCharsets.UTF_8);
+                            startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"nexus-author-recovery.json"),BUNDLE_EXPORT);
+                        }
+                    });
+                }catch(Exception e){runOnUiThread(()->{if(!isDestroyed()&&dialog.isShowing()){status.setText(tr("Recovery operation rejected","Opération de récupération refusée"));dialog.getButton(-1).setEnabled(true);dialog.getButton(-2).setEnabled(true);dialog.setCancelable(true);}});}
+            },"nexus-author-recovery").start();
+        });
+    }
     private void authorDialog(String parent){
         LinearLayout panel=column();
         label(panel,tr("Local author identity. Protect the passphrase: no password recovery. Signing is not proof of factual truth.","Identité locale d’auteur. Conservez la phrase secrète : aucune récupération du mot de passe. Une signature ne prouve pas la vérité."),14,MUTED,false);
@@ -394,6 +424,8 @@ public final class OfflineActivity extends Activity {
         };
         button(panel,tr("Search text and titles","Rechercher textes et titres"),()->{if(search.isEnabled())refresh.run();});
         button(panel,tr("Create signed knowledge","Créer une connaissance signée"),()->authorDialog(""));
+        button(panel,tr("Back up author identity","Sauvegarder l’identité d’auteur"),()->authorRecovery(null));
+        button(panel,tr("Restore author identity","Restaurer l’identité d’auteur"),()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),AUTHOR_RESTORE));
         button(panel,tr("Evidence assistant","Assistant de preuves"),this::evidenceDialog);
         button(panel,tr("Evaluate learning plan (JSON)","Évaluer un plan d’apprentissage (JSON)"),()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),LEARNING_PLAN));
         refresh.run();
@@ -613,6 +645,13 @@ public final class OfflineActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==AUTHOR_RESTORE){
+            if(result==RESULT_OK&&data!=null&&data.getData()!=null){
+                try(java.io.InputStream in=getContentResolver().openInputStream(data.getData())){
+                    authorRecovery(StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(boundedBytes(in,4096))).toString());
+                }catch(Exception e){Toast.makeText(this,tr("Invalid recovery file","Fichier de récupération invalide"),Toast.LENGTH_LONG).show();}
+            }return;
+        }
         if(request==LEARNING_PLAN){
             if(result==RESULT_OK&&data!=null&&data.getData()!=null){
                 try(java.io.InputStream in=getContentResolver().openInputStream(data.getData())){evaluateLearningPlan(boundedBytes(in,65536));}
