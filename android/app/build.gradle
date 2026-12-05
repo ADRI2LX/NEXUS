@@ -11,7 +11,7 @@ android {
     }
     testOptions {
         unitTests.includeAndroidResources = true
-        unitTests.all { systemProperty 'nexus.fixture', rootProject.projectDir.parentFile.toPath().resolve('examples/mobile-drafts.json').toString(); testLogging { events 'failed'; exceptionFormat 'full'; showCauses true; showStackTraces true } }
+        unitTests.all { systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'; systemProperty 'nexus.fixture', rootProject.projectDir.parentFile.toPath().resolve('examples/mobile-drafts.json').toString(); testLogging { events 'failed'; exceptionFormat 'full'; showCauses true; showStackTraces true } }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

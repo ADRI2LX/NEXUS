@@ -91,5 +91,20 @@ mod tests{
         let r=evaluate(&s,&serde_json::to_vec(&p).unwrap()).unwrap();
         assert_eq!(r.accuracy,1.0);assert_eq!(r.balanced_accuracy,1.0);assert!(!r.candidate_meets_minimum&&!r.activated&&r.suggestion.is_none());
         p["test"][0]=examples[0].clone();assert!(evaluate(&s,&serde_json::to_vec(&p).unwrap()).is_err());
+        // A larger synthetic holdout verifies the suggestion gate, not real-world quality.
+        let mut test=Vec::new();
+        for i in 0..10{
+            for (label,terms) in [("water","river water"),("land","soil tree")]{
+                let text=format!("{terms} unique holdout {i}");
+                let signed=SignedRevision::sign(Revision{title:label.into(),object:blake3::hash(text.as_bytes()).to_hex().to_string(),parents:vec![],sources:vec![]},&key);
+                let c=Capsule{format:"nexus-text-capsule-v1".into(),id:signed.id(),signed,text};
+                let id=s.import(&serde_json::to_vec(&c).unwrap()).unwrap();
+                test.push(serde_json::json!({"id":id,"label":label}));
+            }
+        }
+        p["test"]=serde_json::json!(test);
+        let r=evaluate(&s,&serde_json::to_vec(&p).unwrap()).unwrap();
+        assert!(r.candidate_meets_minimum&&!r.activated);assert_eq!(r.suggestion.as_deref(),Some("water"));
+        p["query"]=serde_json::json!("unseen");assert!(evaluate(&s,&serde_json::to_vec(&p).unwrap()).unwrap().suggestion.is_none());
     }
 }
