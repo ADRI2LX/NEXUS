@@ -271,6 +271,42 @@ pub fn query_pipe(path:&Path)->io::Result<()>{
     io::stdout().lock().write_all(&response)
 }
 
+#[derive(Deserialize)]
+#[serde(tag="action",rename_all="snake_case",deny_unknown_fields)]
+enum PrivateWrite{Author,Publish{expected_author:String,publication:Publication}}
+fn pipe_secret(input:&mut impl Read)->io::Result<Zeroizing<Vec<u8>>>{
+    let mut header=[0u8;4];input.read_exact(&mut header)?;
+    let length=u32::from_be_bytes(header) as usize;
+    if !(12..=1024).contains(&length){return Err(invalid("invalid passphrase length"));}
+    let mut secret=Zeroizing::new(vec![0u8;length]);input.read_exact(&mut secret)?;Ok(secret)
+}
+/// Separate opt-in write protocol. The author key must be password-protected.
+pub fn publish_pipe(path:&Path,key_path:&Path)->io::Result<()>{
+    let mut input=io::stdin().lock();
+    let password=pipe_secret(&mut input)?;
+    let key_password=pipe_secret(&mut input)?;
+    let mut raw=Zeroizing::new(Vec::new());
+    input.take(MAX_PUBLICATION as u64+1).read_to_end(&mut raw)?;
+    if raw.len()>MAX_PUBLICATION{return Err(invalid("private publication request too large"));}
+    let request:PrivateWrite=serde_json::from_slice(&raw).map_err(|_|invalid("invalid private publication request"))?;
+    if !fs::symlink_metadata(key_path)?.is_file(){return Err(invalid("protected author key must be regular"));}
+    let mut envelope=Zeroizing::new(Vec::new());
+    fs::File::open(key_path)?.take(97).read_to_end(&mut envelope)?;
+    let key=crate::keyvault::open(&envelope,&key_password)?;
+    let author=crate::identity::fingerprint(&key.verifying_key().to_bytes());
+    let result=match request{
+        PrivateWrite::Author=>{
+            verify(path,&password)?;
+            serde_json::json!({"author_fingerprint":author})
+        },
+        PrivateWrite::Publish{expected_author,publication}=>{
+            if expected_author!=author{return Err(invalid("configured signing identity changed; restart and review"));}
+            serde_json::to_value(publish(path,&password,&key,&publication)?).map_err(io::Error::other)?
+        },
+    };
+    serde_json::to_writer(io::stdout().lock(),&result).map_err(io::Error::other)
+}
+
 /// Hidden terminal query and passphrase input; explicit JSON results on stdout.
 pub fn query_interactive(path:&Path,action:&str,args:&[String])->io::Result<serde_json::Value>{
     let password=Zeroizing::new(rpassword::prompt_password("Library vault passphrase: ")?);

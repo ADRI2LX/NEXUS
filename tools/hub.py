@@ -201,15 +201,20 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
                 self.reject_post(403);return
             if self.headers.get_content_type()!="application/x-www-form-urlencoded" or self.headers.get("Transfer-Encoding"):
                 self.reject_post(415);return
+            request=None
             try:
                 length=int(self.headers.get("Content-Length","0"))
-                if not 0<length<=32768:raise ValueError("form size")
+                if not 0<length<=private_library.MAX_FORM:raise ValueError("form size")
                 self.connection.settimeout(15);raw=self.rfile.read(length)
                 if len(raw)!=length:raise ValueError("incomplete form")
                 request=private_library.parse(raw,csrf)
                 if request["action"]=="lock":
                     signed_library_session.close()
                     content=private_library.view(signed_library_session,csrf)
+                elif request["action"]=="compose":
+                    if signed_library_session.is_locked:raise ide_store.Locked("locked")
+                    if not signed_library_session.author:raise ValueError("private publishing disabled")
+                    content=private_library.view(signed_library_session,csrf,request)
                 else:
                     result=signed_library_session.query(request)
                     content=private_library.view(signed_library_session,csrf,request,result)
@@ -217,9 +222,9 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
             except PermissionError:
                 self.send_error(403);return
             except ide_store.Locked:
-                status=423;content=private_library.view(signed_library_session,csrf)
+                status=423;content=private_library.rejected_publication(csrf,request,True) if request and request["action"]=="publish" else private_library.view(signed_library_session,csrf)
             except (OSError,ValueError,subprocess.SubprocessError):
-                status=400;content='<h1>Private operation rejected</h1><p>Check the vault and try again.</p><a href="/private-library">Return</a>'
+                status=400;content=private_library.rejected_publication(csrf,request,False) if request and request["action"]=="publish" else '<h1>Private operation rejected</h1><p>Check the vault and try again.</p><a href="/private-library">Return</a>'
             self.html_response(status,workspace.page("Encrypted library","/private-library",content,version,publishing_enabled=signing_key is not None,ide_enabled=ide is not None),"/private-library")
         def do_POST(self):
             if self.path=="/private-library":return self.private_library_post()
@@ -432,13 +437,14 @@ def main():
     parser.add_argument("--workspace-db",type=pathlib.Path,help="Enable private editable project workspace")
     parser.add_argument("--peer-registry",type=pathlib.Path,help="Optional read-only display of an existing local device registry")
     parser.add_argument("--signed-library-vault",type=pathlib.Path)
+    parser.add_argument("--signed-library-author-key",type=pathlib.Path)
     parser.add_argument("--signed-library-idle-minutes",type=int,default=5)
     args=parser.parse_args()
     if not 1<=args.signed_library_idle_minutes<=60:parser.error("invalid private library timeout")
+    if args.signed_library_author_key and not args.signed_library_vault:parser.error("author key requires signed library vault")
     private=None
     if args.signed_library_vault:
-        from workspace_vault import prompt
-        private=private_library.Session(args.binary,args.signed_library_vault,args.library,prompt(label="Signed library passphrase: "),args.signed_library_idle_minutes*60)
+        private=private_library.open_configured(args.binary,args.signed_library_vault,args.library,args.signed_library_idle_minutes,args.signed_library_author_key)
     server=HTTPServer(("127.0.0.1",args.port),make_handler(args.binary.resolve(strict=True),args.library.resolve(),args.model,args.model_registry,args.embedding_index,args.embedding_model,args.publish_key,args.trust_policy,args.trusted_only,args.workspace_db,args.peer_registry,signed_library_session=private))
     print(f"NEXUS Hub: http://127.0.0.1:{server.server_port}")
     try:server.serve_forever()

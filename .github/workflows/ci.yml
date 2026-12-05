@@ -25,6 +25,7 @@ jobs:
       - run: python3 tools/hub_smoke.py target/debug/nexus
       - run: python3 tools/ide_smoke.py target/debug/nexus
       - run: python3 tools/vault_smoke.py target/debug/nexus
+      - run: python3 tools/private_library_smoke.py target/debug/nexus
       - run: python3 tools/experiment_smoke.py target/debug/nexus
       - run: python3 tools/quote_smoke.py target/debug/nexus
       - run: python3 tools/curation_smoke.py target/debug/nexus
@@ -63,6 +64,7 @@ jobs:
       - run: python tools/hub_smoke.py target/debug/${{ matrix.binary }}
       - run: python tools/ide_smoke.py target/debug/${{ matrix.binary }}
       - run: python tools/vault_smoke.py target/debug/${{ matrix.binary }}
+      - run: python tools/private_library_smoke.py target/debug/${{ matrix.binary }}
       - run: python tools/experiment_smoke.py target/debug/${{ matrix.binary }}
       - run: python tools/quote_smoke.py target/debug/${{ matrix.binary }}
       - run: python tools/curation_smoke.py target/debug/${{ matrix.binary }}

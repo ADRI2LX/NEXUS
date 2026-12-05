@@ -9,7 +9,7 @@ class PrivateLibraryTest(unittest.TestCase):
             with self.assertRaises(ValueError):p.parse(raw,"token")
         with self.assertRaises(PermissionError):p.parse(b"csrf=bad&action=lock","token")
     def test_locked_view_and_post_only_escaped_results(self):
-        session=Mock(is_locked=False)
+        session=Mock(is_locked=False,author=None)
         result={"entries":[{"title":"<script>private","id":"a"*64}],"offset":0,"total":1}
         html=p.view(session,"token",{"action":"browse"},result)
         self.assertIn("&lt;script&gt;private",html)
@@ -19,3 +19,11 @@ class PrivateLibraryTest(unittest.TestCase):
         session.is_locked=True
         self.assertNotIn("private&lt;",p.view(session,"token"))
         self.assertIn("Restart",p.view(session,"token"))
+
+    def test_publication_form_and_recovery(self):
+        raw=b"csrf=token&action=publish&title=Title&text=%3Cscript%3E&parent=&source=&confirm=yes"
+        request=p.parse(raw,"token")
+        self.assertEqual(request["publication"]["text"],"<script>")
+        self.assertIn("&lt;script&gt;",p.rejected_publication("token",request,True))
+        with self.assertRaises(ValueError):p.parse(raw.replace(b"confirm=yes",b"confirm=no"),"token")
+        with self.assertRaises(ValueError):p.parse(raw+b"&key=private","token")

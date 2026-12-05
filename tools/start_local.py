@@ -20,8 +20,10 @@ def main():
     p.add_argument("--embedding-index",type=pathlib.Path)
     p.add_argument("--embedding-model")
     p.add_argument("--signed-library-vault",type=pathlib.Path)
+    p.add_argument("--signed-library-author-key",type=pathlib.Path)
     p.add_argument("--signed-library-idle-minutes",type=int,default=5)
     a=p.parse_args()
+    if a.signed_library_author_key and not a.signed_library_vault:p.error("author key requires signed library vault")
     if not 1024<=a.port<=65535:p.error("port must be 1024–65535")
     root=pathlib.Path(__file__).resolve().parent.parent
     if a.binary is None:
@@ -31,6 +33,7 @@ def main():
     a.library.mkdir(parents=True,exist_ok=True)
     command=[sys.executable,str(root/"tools"/"hub.py"),"--binary",str(binary),"--library",str(a.library.resolve()),"--port",str(a.port)]
     if a.signed_library_vault:command.extend(["--signed-library-vault",str(a.signed_library_vault.absolute()),"--signed-library-idle-minutes",str(a.signed_library_idle_minutes)])
+    if a.signed_library_author_key:command.extend(["--signed-library-author-key",str(a.signed_library_author_key.absolute())])
     if a.peer_registry:command.extend(["--peer-registry",str(a.peer_registry.absolute())])
     if a.workspace_db:command.extend(["--workspace-db",str(a.workspace_db.resolve())])
     if a.model:command.extend(["--model",a.model])

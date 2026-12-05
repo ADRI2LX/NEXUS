@@ -83,8 +83,10 @@ def main():
     p.add_argument("--trust-policy",type=pathlib.Path)
     p.add_argument("--trusted-only",action="store_true")
     p.add_argument("--signed-library-vault",type=pathlib.Path)
+    p.add_argument("--signed-library-author-key",type=pathlib.Path)
     p.add_argument("--signed-library-idle-minutes",type=int,default=5)
     a=p.parse_args()
+    if a.signed_library_author_key and not a.signed_library_vault:p.error("author key requires signed library vault")
     if not 1<=a.signed_library_idle_minutes<=60:p.error("invalid signed library idle timeout")
     if a.port!=0 and not 1024<=a.port<=65535:p.error("invalid port")
     if not 1<=a.vault_idle_minutes<=60:p.error("vault idle timeout must be 1–60 minutes")
@@ -124,7 +126,7 @@ def main():
     try:
         if a.signed_library_vault:
             import private_library
-            private=private_library.Session(binary,a.signed_library_vault,a.library,workspace_vault.prompt(label="Signed library passphrase: "),a.signed_library_idle_minutes*60)
+            private=private_library.open_configured(binary,a.signed_library_vault,a.library,a.signed_library_idle_minutes,a.signed_library_author_key)
         a.library.mkdir(parents=True,exist_ok=True)
         with HTTPServer(("127.0.0.1",a.port),hub.make_handler(binary,a.library.resolve(),model=a.model,model_registry=a.model_registry,embedding_index=a.embedding_index,embedding_model=a.embedding_model,publish_key=a.publish_key,trust_policy=a.trust_policy,trusted_only=a.trusted_only,workspace_db=a.workspace_db,peer_registry=a.peer_registry,workspace_store=vault,signed_library_session=private)) as server:
             url=f"http://127.0.0.1:{server.server_port}/"
