@@ -1,5 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import LocalAuthentication
 
 @main struct NexusApp: App {
     @UIApplicationDelegateAdaptor(ScenePrivacy.self) private var privacy
@@ -34,6 +35,8 @@ struct LibraryScreen: View {
     @State private var confirmDeviceSave = false
     @State private var deviceBusy = false
     @State private var confirmEncryption = false
+    @AppStorage(ScenePrivacy.preference) private var localAuth = false
+    @State private var confirmLocalAuth = false
     @AppStorage("nexus.active-drafts.encrypted.v1") private var encryptedPreferred = false
     private let accent = Color(red: 0.19, green: 0.36, blue: 0.29)
 
@@ -68,6 +71,8 @@ struct LibraryScreen: View {
                 Section("Outils hors ligne") { NavigationLink("Laboratoire arithmétique") { ComputeView() }; NavigationLink("Appareils NEXUS") { PeerView() }; NavigationLink("Connaissance signée") { SignedTextView() }; NavigationLink("Mises à jour") { UpdateView() } }
                 Section("Bibliothèque") {
                     Toggle("Tri alphabétique", isOn: $alphabetical)
+                    Button(localAuth ? "Désactiver le verrouillage local" : "Activer Face ID / Touch ID / code") { confirmLocalAuth = true }
+                    Text(localAuth ? "Authentification requise après passage en arrière-plan." : "Protection optionnelle de l’accès à l’interface. Ne remplace pas le chiffrement.").font(.footnote).foregroundStyle(.secondary)
                     if let library {
                         Label(library.isEncrypted ? "Brouillons actifs chiffrés" : "Stockage standard", systemImage: library.isEncrypted ? "lock.shield" : "externaldrive")
                         if !library.isEncrypted {
@@ -100,6 +105,21 @@ struct LibraryScreen: View {
             .alert("NEXUS", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
                 Button("OK") { error = nil }
             } message: { Text(error ?? "") }
+            .confirmationDialog(localAuth ? "Désactiver le verrouillage ?" : "Activer le verrouillage local ?", isPresented: $confirmLocalAuth) {
+                Button(localAuth ? "Désactiver" : "Activer") {
+                    if !localAuth {
+                        let context = LAContext()
+                        var reason: NSError?
+                        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &reason) else {
+                            error = "Configurez d’abord le code de l’appareil."
+                            return
+                        }
+                    }
+                    localAuth.toggle()
+                    NotificationCenter.default.post(name: ScenePrivacy.changed, object: nil)
+                }
+                Button("Annuler", role: .cancel) {}
+            } message: { Text("Le système utilise Face ID, Touch ID ou le code de votre appareil. NEXUS ne conserve aucune donnée biométrique.") }
             .confirmationDialog("Activer le stockage chiffré ?", isPresented: $confirmEncryption) {
                 Button("Migrer les documents") { migrateActive() }
                 Button("Annuler", role: .cancel) {}

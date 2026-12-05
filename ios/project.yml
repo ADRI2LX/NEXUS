@@ -17,6 +17,7 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Nexus
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: Discover NEXUS devices on your local network when requested.
+        INFOPLIST_KEY_NSFaceIDUsageDescription: Unlock your private NEXUS workspace using device authentication.
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         SWIFT_VERSION: "5.0"
         SWIFT_OBJC_BRIDGING_HEADER: App/NexusBridge.h
