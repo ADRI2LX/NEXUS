@@ -15,6 +15,8 @@ struct SignedTextView: View {
     @State private var backup = BackupDocument()
     @State private var exportWarning = false
     @State private var exportId = ""
+    @State private var exportBranch = false
+    @State private var vector = false
     static func request(_ action: String, id: String = "", capsule: String = "", clientPin: String = "") throws -> Data {
         let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true).appendingPathComponent("Nexus", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -33,7 +35,8 @@ struct SignedTextView: View {
         defer { busy = false }
         do {
             let q=query.trimmingCharacters(in:.whitespacesAndNewlines)
-            let data = try await Task.detached { try Self.request(q.isEmpty ? "list" : "search",capsule:q) }.value
+            let ranked=vector
+            let data = try await Task.detached { try Self.request(q.isEmpty ? "list" : (ranked ? "search-vector" : "search"),capsule:q) }.value
             entries = try JSONDecoder().decode([Entry].self,from:data)
             message = "\(entries.count) / 128 documents"
         } catch { message = "Bibliothèque indisponible ou contrôle d’intégrité échoué." }
@@ -47,10 +50,11 @@ struct SignedTextView: View {
                 NavigationLink("Sauvegarde protégée") { EncryptedBackupView() }.disabled(busy)
                 NavigationLink("Recevoir un lot directement") { DirectReceiveView() }.disabled(busy)
                 Button("Importer un texte ou un lot signé") { importing = true }.disabled(busy)
-                Button("Exporter la bibliothèque (1 Mio max.)") { exportId = ""; exportWarning = true }.disabled(busy || entries.isEmpty)
+                Button("Exporter la bibliothèque (1 Mio max.)") { exportId = ""; exportBranch = false; exportWarning = true }.disabled(busy || entries.isEmpty)
                 Text("Bibliothèque locale immuable. Chaque lecture vérifie la signature et le contenu, pas la vérité ni les ancêtres absents.").font(.footnote)
                 Text(message).font(.caption)
                 TextField("Rechercher textes et titres",text:$query)
+                Toggle("Pertinence TF-IDF (correspondances partielles)",isOn:$vector).disabled(busy)
                 Button("Rechercher") { Task { await load() } }.disabled(busy)
             }
             Section("Documents signés") {
@@ -72,7 +76,8 @@ struct SignedTextView: View {
                         catch { message="Vérification de l’historique échouée." }
                     }.disabled(busy)
                     NavigationLink("Partager directement ce document") { DirectSendView(id:document.id,title:document.title) }.disabled(busy)
-                    Button("Exporter ce document signé") { exportId = document.id; exportWarning = true }.disabled(busy)
+                    Button("Exporter ce document signé") { exportId = document.id; exportBranch = false; exportWarning = true }.disabled(busy)
+                    Button("Exporter la branche complète") { exportId = document.id; exportBranch = true; exportWarning = true }.disabled(busy)
                 }
             }
         }.navigationTitle("Connaissances signées")
@@ -84,10 +89,10 @@ struct SignedTextView: View {
                 pending=try DraftLibrary.read(url,limit:1048576);confirm=true
             } catch { message="Capsule illisible." }
         }
-        .confirmationDialog("Exporter des connaissances non chiffrées ?",isPresented:$exportWarning) {
+        .confirmationDialog(exportBranch ? "Exporter le document et tous ses ancêtres non chiffrés ?" : "Exporter des connaissances non chiffrées ?",isPresented:$exportWarning) {
             Button("Exporter") {
-                do { backup = BackupDocument(data:try Self.request("export-bundle",id:exportId)); exporting=true }
-                catch { message="Export refusé : bibliothèque vide, altérée ou supérieure à 1 Mio. Exportez les documents individuellement." }
+                do { backup = BackupDocument(data:try Self.request(exportBranch ? "export-branch" : "export-bundle",id:exportId)); exporting=true }
+                catch { message="Export refusé : données absentes, altérées ou lot supérieur à 1 Mio." }
             }
             Button("Annuler",role:.cancel) {}
         }

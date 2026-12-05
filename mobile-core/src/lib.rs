@@ -35,6 +35,8 @@ fn library_json(input:&[u8])->Option<Vec<u8>>{
         },
         "learn-evaluate"=>serde_json::to_value(nexus_knowledge::learning::evaluate(&store,r["capsule"].as_str()?.as_bytes()).ok()?).ok()?,
         "evidence"=>serde_json::to_value(store.evidence(r["capsule"].as_str()?).ok()?).ok()?,
+        "search-vector"=>serde_json::to_value(store.search_vector(r["capsule"].as_str()?).ok()?).ok()?,
+        "export-branch"=>return store.export_branch(r["id"].as_str()?).ok(),
         "search"=>serde_json::to_value(store.search(r["capsule"].as_str()?).ok()?).ok()?,
         "ancestry"=>serde_json::to_value(store.ancestry(r["id"].as_str()?).ok()?).ok()?,
         "list"=>serde_json::to_value(store.list().ok()?).ok()?,

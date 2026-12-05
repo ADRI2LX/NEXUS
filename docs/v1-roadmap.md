@@ -4,7 +4,7 @@ This is a living scope ledger, not a completion percentage. Implemented means so
 |---|---|---|
 | Network | signed discovery, pinned mTLS, one-shot mobile exchange, peer-reported save receipts, PC pairing helper | mobile keystores, QR enrollment, persistent approvals, graph/attachment sync, mobile reconnection, cancellation, mesh and Bluetooth/Wi-Fi Direct or tested platform equivalents |
 | Intelligence | PC optional local model and retrieval, native verbatim evidence retrieval | actual mobile model inference, multimodal, measured grounding and resources, model safety |
-| Memory | immutable signed history, mobile capsule store, verified full-text search, optional PC vector embeddings | larger indexes, native vector retrieval, conflict resolution, cross-platform graph/attachments |
+| Memory | immutable signed history, mobile capsule store, verified full-text and native TF-IDF vector search, optional PC neural embeddings, complete local text branch export | larger indexes, native neural embeddings, conflict resolution, cross-platform graph/attachments |
 | Learning | PC candidate training/evaluation, native ephemeral text classifier | representative datasets, independent evaluations, neural training/inference, versioned candidates and operator activation |
 | Truth | signature, source provenance, quotation checks, local ancestry and excerpts | source credibility and evidence review, contradiction workflows; never equate signature with factual truth |
 | Verify | bounded WASM PC, exact portable integer/rational science | symbolic/numerical tools, units, graphical scientific views, reproducible mobile experiments |

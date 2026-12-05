@@ -266,9 +266,10 @@ public final class OfflineActivity extends Activity {
             },"nexus-encrypted-backup").start();
         });
     }
-    private void exportSignedBundle(String id){
+    private void exportSignedBundle(String id){exportSignedBundle(id,false);}
+    private void exportSignedBundle(String id,boolean branch){
         try{
-            pendingSignedBundle=NativeCompute.library(getFilesDir(),"export-bundle",id,"").getBytes(StandardCharsets.UTF_8);
+            pendingSignedBundle=NativeCompute.library(getFilesDir(),branch?"export-branch":"export-bundle",id,"").getBytes(StandardCharsets.UTF_8);
             startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"nexus-signed-bundle.json"),BUNDLE_EXPORT);
         }catch(Exception e){pendingSignedBundle=null;Toast.makeText(this,tr("Export rejected: empty, damaged or over 1 MiB. Export individual documents instead.","Export refusé : vide, altéré ou supérieur à 1 Mio. Exportez les documents individuellement."),Toast.LENGTH_LONG).show();}
     }
@@ -284,6 +285,7 @@ public final class OfflineActivity extends Activity {
             try{org.json.JSONObject r=new org.json.JSONObject(NativeCompute.library(getFilesDir(),"ancestry",revisionId,""));new AlertDialog.Builder(this).setMessage(r.getInt("verified_revisions")+tr(" verified revisions; missing ancestors: "," révisions vérifiées ; ancêtres absents : ")+r.getJSONArray("missing_parents").length()).setPositiveButton("OK",null).show();}catch(Exception e){Toast.makeText(this,tr("Ancestry verification failed","Vérification de l’historique échouée"),Toast.LENGTH_LONG).show();}
         });
         button(panel,tr("Export this signed document","Exporter ce document signé"),()->exportSignedBundle(revisionId));
+        button(panel,tr("Export complete branch","Exporter la branche complète"),()->new AlertDialog.Builder(this).setMessage(tr("Exports this document and all its verified ancestors, unencrypted. Review their content before sharing. Missing ancestors or a batch over 1 MiB will be rejected.","Exporte ce document et tous ses ancêtres vérifiés, sans chiffrement. Vérifiez leur contenu avant partage. Ancêtres absents ou lot supérieur à 1 Mio : refus.")).setNegativeButton(tr("Cancel","Annuler"),null).setPositiveButton(tr("Export","Exporter"),(d,w)->exportSignedBundle(revisionId,true)).show());
         button(panel,tr("Share this document directly","Partager ce document directement"),()->{
             selectedForSend=revisionId;
             startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),SENDER_PROFILE);
@@ -362,20 +364,21 @@ public final class OfflineActivity extends Activity {
         LinearLayout panel=column();
         label(panel,tr("Signed local library · up to 128 documents","Bibliothèque signée locale · 128 documents maximum"),16,INK,true);
         EditText search=field(panel,tr("Search text and titles","Rechercher textes et titres"),"",200);
+        android.widget.CheckBox vector=new android.widget.CheckBox(this);vector.setText(tr("TF-IDF relevance (partial matches)","Pertinence TF-IDF (correspondances partielles)"));panel.addView(vector);
         LinearLayout rows=column();panel.addView(rows);
         ScrollView scroll=new ScrollView(this);scroll.addView(panel);
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle(tr("Signed knowledge","Connaissances signées")).setView(scroll).setPositiveButton(tr("Close","Fermer"),null).create();
         TextView status=label(rows,tr("Verifying library…","Vérification de la bibliothèque…"),14,MUTED,false);
         dialog.show();
         Runnable refresh=()->{
-            final String q=search.getText().toString().trim();search.setEnabled(false);
+            final String q=search.getText().toString().trim();final boolean ranked=vector.isChecked();search.setEnabled(false);vector.setEnabled(false);
             rows.removeAllViews();label(rows,tr("Verifying…","Vérification…"),14,MUTED,false);
             new Thread(()->{
                 try{
-                    org.json.JSONArray entries=new org.json.JSONArray(NativeCompute.library(getFilesDir(),q.isEmpty()?"list":"search","",q));
+                    org.json.JSONArray entries=new org.json.JSONArray(NativeCompute.library(getFilesDir(),q.isEmpty()?"list":ranked?"search-vector":"search","",q));
                     runOnUiThread(()->{
                         if(isDestroyed()||!dialog.isShowing())return;
-                        rows.removeAllViews();search.setEnabled(true);
+                        rows.removeAllViews();search.setEnabled(true);vector.setEnabled(true);
                         for(int i=0;i<entries.length();i++){
                             org.json.JSONObject entry=entries.optJSONObject(i);if(entry==null)continue;
                             String title=entry.optString("title"),id=entry.optString("id");
@@ -386,7 +389,7 @@ public final class OfflineActivity extends Activity {
                         }
                         if(entries.length()==0)label(rows,tr("No matching documents","Aucun document correspondant"),14,MUTED,false);
                     });
-                }catch(Exception e){runOnUiThread(()->{if(!isDestroyed()&&dialog.isShowing()){search.setEnabled(true);rows.removeAllViews();label(rows,tr("Library verification or search failed","Vérification ou recherche échouée"),14,MUTED,false);}});}
+                }catch(Exception e){runOnUiThread(()->{if(!isDestroyed()&&dialog.isShowing()){search.setEnabled(true);vector.setEnabled(true);rows.removeAllViews();label(rows,tr("Library verification or search failed","Vérification ou recherche échouée"),14,MUTED,false);}});}
             },"nexus-signed-search").start();
         };
         button(panel,tr("Search text and titles","Rechercher textes et titres"),()->{if(search.isEnabled())refresh.run();});
@@ -398,7 +401,7 @@ public final class OfflineActivity extends Activity {
     private void updateDialog(){
         LinearLayout panel=column();
         String version;
-        try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){version="0.98.0";}
+        try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){version="0.99.0";}
         final String current=version;
         label(panel,tr("Installed version: ","Version installée : ")+current,16,INK,true);
         label(panel,tr("Verify a signed release manifest with a fingerprint obtained independently. This does not verify or install the APK.","Vérifiez un manifeste signé avec une empreinte obtenue indépendamment. Cela ne vérifie ni n’installe l’APK."),14,MUTED,false);

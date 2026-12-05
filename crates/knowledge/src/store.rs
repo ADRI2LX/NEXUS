@@ -12,6 +12,8 @@ pub struct Store{root:PathBuf}
 #[derive(Serialize)]
 pub struct Match{pub id:String,pub title:String,pub author:String,pub score:usize}
 #[derive(Serialize)]
+pub struct VectorMatch{pub id:String,pub title:String,pub author:String,pub score:f64}
+#[derive(Serialize)]
 pub struct Evidence{pub id:String,pub title:String,pub author:String,pub excerpt:String,pub byte_offset:usize,pub matched_terms:usize}
 #[derive(Serialize)]
 pub struct Ancestry{pub id:String,pub verified_revisions:usize,pub missing_parents:Vec<String>,pub ancestry_complete:bool}
@@ -66,6 +68,31 @@ impl Store{
         }
         hits.sort_by(|a,b|b.score.cmp(&a.score).then(a.title.cmp(&b.title)).then(a.id.cmp(&b.id)));
         Ok(hits)
+    }
+    /// Local binary TF-IDF cosine similarity, not neural embeddings.
+    pub fn search_vector(&self,query:&str)->io::Result<Vec<VectorMatch>>{
+        if query.len()>800{return Err(invalid("query too long"));}
+        let terms=tokens(query);
+        if terms.is_empty()||terms.len()>32{return Err(invalid("invalid query"));}
+        let mut corpus=Vec::new();let mut frequencies:BTreeMap<String,usize>=BTreeMap::new();
+        for id in self.ids()?{
+            let d=self.read(&id)?;
+            let mut words=tokens(&d.text);words.extend(tokens(&d.title));
+            for term in &words{*frequencies.entry(term.clone()).or_default()+=1;}
+            if frequencies.len()>200000{return Err(invalid("vector vocabulary limit"));}
+            corpus.push((Entry{id:d.id,title:d.title,author:d.author},words));
+        }
+        let count=corpus.len() as f64;
+        let weight=|term:&str|{let df=frequencies.get(term).copied().unwrap_or(0) as f64;((count+1.0)/(df+1.0)).ln()+1.0};
+        let qnorm=terms.iter().map(|w|weight(w).powi(2)).sum::<f64>().sqrt();
+        let mut hits=Vec::new();
+        for (d,words) in corpus{
+            let dot=terms.intersection(&words).map(|w|weight(w).powi(2)).sum::<f64>();
+            if dot==0.0{continue;}
+            let norm=words.iter().map(|w|weight(w).powi(2)).sum::<f64>().sqrt();
+            hits.push(VectorMatch{id:d.id,title:d.title,author:d.author,score:(dot/(norm*qnorm)).min(1.0)});
+        }
+        hits.sort_by(|a,b|b.score.total_cmp(&a.score).then(a.id.cmp(&b.id)));hits.truncate(20);Ok(hits)
     }
     /// Extract exact signed passages, without generating claims. All query terms
     /// need not occur in a single passage; the count is reported explicitly.
@@ -130,6 +157,20 @@ impl Store{
     }
     pub fn export_bundle(&self,selected:Option<&str>)->io::Result<Vec<u8>>{
         let ids=match selected{Some(id)=>{self.read(id)?;vec![id.to_owned()]},None=>self.ids()?};
+        self.encode_selection(ids)
+    }
+    /// Export only the explicitly selected revision and all of its verified ancestors.
+    pub fn export_branch(&self,id:&str)->io::Result<Vec<u8>>{
+        if !self.ancestry(id)?.ancestry_complete{return Err(invalid("complete local ancestry required"));}
+        let mut seen=BTreeSet::new();let mut pending=vec![id.to_owned()];
+        while let Some(next)=pending.pop(){
+            if !seen.insert(next.clone()){continue;}
+            if seen.len()>super::bundle::MAX_ENTRIES{return Err(invalid("branch exceeds bundle count"));}
+            pending.extend(self.read(&next)?.parents);
+        }
+        self.encode_selection(seen.into_iter().collect())
+    }
+    fn encode_selection(&self,ids:Vec<String>)->io::Result<Vec<u8>>{
         let mut capsules=Vec::new();let mut total=0;
         for id in ids{
             let data=read(&self.root.join(format!("{id}.json")))?;
@@ -183,8 +224,19 @@ mod tests{
         assert_eq!(store.search("EAU sciences").unwrap()[0].id,id);
         assert!(store.search("absent").unwrap().is_empty());
         assert!(store.ancestry(&id).unwrap().ancestry_complete);
+        let unrelated=store.import(&capsule("private unrelated text")).unwrap();
+        let ranked=store.search_vector("eau absent").unwrap();
+        assert_eq!(ranked.len(),1);assert_eq!(ranked[0].id,id);assert!(ranked[0].score>0.0&&ranked[0].score<1.0);
+        assert!(store.search_vector("nothingmatching").unwrap().is_empty());
+        let bytes=store.export_branch(&id).unwrap();
+        let batch=crate::bundle::Bundle::parse(&bytes).unwrap();
+        assert!(batch.validate().unwrap().ancestry_complete);
+        let ids:BTreeSet<_>=batch.capsules.iter().map(|c|c.id.clone()).collect();
+        assert_eq!(ids,BTreeSet::from([parent.clone(),id.clone()]));assert!(!ids.contains(&unrelated));
+        let destination=tempfile::tempdir().unwrap();let dest=Store::open(destination.path()).unwrap();
+        dest.import_bundle(&bytes).unwrap();assert!(dest.ancestry(&id).unwrap().ancestry_complete);
         fs::remove_file(t.path().join(format!("{parent}.json"))).unwrap();
-        let report=store.ancestry(&id).unwrap();assert!(!report.ancestry_complete);assert_eq!(report.missing_parents,vec![parent]);
+        let report=store.ancestry(&id).unwrap();assert!(!report.ancestry_complete);assert_eq!(report.missing_parents,vec![parent]);assert!(store.export_branch(&id).is_err());
     }
     #[test]
     fn migration_multiple_dedup_reopen_and_tamper(){
