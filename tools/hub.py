@@ -71,7 +71,7 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
     def security_report():
         return security_center.status(ide,publishing=signing_key is not None,signing_key=signing_key,
                                       trust_policy=trust_policy is not None,trusted_only=trusted_only,
-                                      peers=peer_registry is not None)
+                                      peers=peer_registry is not None,private_library=signed_library_session)
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format, *args):
             # Avoid recording query strings, document IDs or local model questions.
@@ -199,16 +199,35 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
             host=self.headers.get("Host")
             if host not in {f"127.0.0.1:{self.server.server_port}",f"localhost:{self.server.server_port}"} or self.headers.get("Origin")!="http://"+host or self.headers.get("Sec-Fetch-Site")=="cross-site":
                 self.reject_post(403);return
-            if self.headers.get_content_type()!="application/x-www-form-urlencoded" or self.headers.get("Transfer-Encoding"):
+            upload=self.path=="/private-library/upload"
+            expected="multipart/form-data" if upload else "application/x-www-form-urlencoded"
+            if self.headers.get_content_type()!=expected or self.headers.get("Transfer-Encoding"):
                 self.reject_post(415);return
             request=None
             try:
                 length=int(self.headers.get("Content-Length","0"))
-                if not 0<length<=private_library.MAX_FORM:raise ValueError("form size")
+                if not 0<length<=(private_library.MAX_UPLOAD if upload else private_library.MAX_FORM):raise ValueError("form size")
                 self.connection.settimeout(15);raw=self.rfile.read(length)
                 if len(raw)!=length:raise ValueError("incomplete form")
-                request=private_library.parse(raw,csrf)
-                if request["action"]=="lock":
+                if upload:
+                    metadata,data=private_library.parse_upload(self.headers["Content-Type"],raw,csrf)
+                    result=signed_library_session.attach(metadata,data)
+                    request={"action":"publish"}
+                    content=private_library.view(signed_library_session,csrf,request,result)
+                else:request=private_library.parse(raw,csrf)
+                if upload:pass
+                elif request["action"]=="download":
+                    data=signed_library_session.download(request["id"])
+                    self.send_response(200)
+                    self.send_header("Content-Type","application/octet-stream")
+                    self.send_header("Content-Disposition",'attachment; filename="nexus-'+request["id"][:16]+'.bin"')
+                    self.send_header("Content-Length",str(len(data)))
+                    self.send_header("Cache-Control","no-store")
+                    self.send_header("Referrer-Policy","no-referrer")
+                    self.send_header("X-Content-Type-Options","nosniff")
+                    self.send_header("Content-Security-Policy","default-src 'none'; sandbox")
+                    self.end_headers();self.wfile.write(data);return
+                elif request["action"]=="lock":
                     signed_library_session.close()
                     content=private_library.view(signed_library_session,csrf)
                 elif request["action"]=="compose":
@@ -222,12 +241,12 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
             except PermissionError:
                 self.send_error(403);return
             except ide_store.Locked:
-                status=423;content=private_library.rejected_publication(csrf,request,True) if request and request["action"]=="publish" else private_library.view(signed_library_session,csrf)
+                status=423;content=private_library.rejected_publication(csrf,request,True) if request and request.get("publication") is not None else private_library.view(signed_library_session,csrf)
             except (OSError,ValueError,subprocess.SubprocessError):
-                status=400;content=private_library.rejected_publication(csrf,request,False) if request and request["action"]=="publish" else '<h1>Private operation rejected</h1><p>Check the vault and try again.</p><a href="/private-library">Return</a>'
+                status=400;content=private_library.rejected_publication(csrf,request,False) if request and request.get("publication") is not None else '<h1>Private operation rejected</h1><p>Check the vault and try again.</p><a href="/private-library">Return</a>'
             self.html_response(status,workspace.page("Encrypted library","/private-library",content,version,publishing_enabled=signing_key is not None,ide_enabled=ide is not None),"/private-library")
         def do_POST(self):
-            if self.path=="/private-library":return self.private_library_post()
+            if self.path in ("/private-library","/private-library/upload"):return self.private_library_post()
             if self.path=="/updates":return self.update_post()
             if self.path=="/ide":return self.ide_post()
             allowed_hosts={f"127.0.0.1:{self.server.server_port}",f"localhost:{self.server.server_port}"}

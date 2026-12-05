@@ -307,6 +307,54 @@ pub fn publish_pipe(path:&Path,key_path:&Path)->io::Result<()>{
     serde_json::to_writer(io::stdout().lock(),&result).map_err(io::Error::other)
 }
 
+const WEB_ATTACHMENT_MAX:usize=8*1024*1024;
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AttachmentRequest{expected_author:String,title:String,parents:Vec<String>}
+/// Password frames, bounded JSON metadata frame, then raw attachment bytes.
+pub fn attach_pipe(path:&Path,key_path:&Path)->io::Result<()>{
+    let mut input=io::stdin().lock();
+    let password=pipe_secret(&mut input)?;
+    let key_password=pipe_secret(&mut input)?;
+    let mut header=[0u8;4];input.read_exact(&mut header)?;
+    let length=u32::from_be_bytes(header) as usize;
+    if !(1..=32768).contains(&length){return Err(invalid("invalid attachment metadata size"));}
+    let mut metadata=Zeroizing::new(vec![0;length]);input.read_exact(&mut metadata)?;
+    let request:AttachmentRequest=serde_json::from_slice(&metadata).map_err(|_|invalid("invalid attachment metadata"))?;
+    let mut data=Zeroizing::new(Vec::new());
+    input.take(WEB_ATTACHMENT_MAX as u64+1).read_to_end(&mut data)?;
+    if data.len()>WEB_ATTACHMENT_MAX{return Err(invalid("attachment exceeds Web limit"));}
+    if !fs::symlink_metadata(key_path)?.is_file(){return Err(invalid("protected key must be regular"));}
+    let mut envelope=Zeroizing::new(Vec::new());
+    fs::File::open(key_path)?.take(97).read_to_end(&mut envelope)?;
+    let key=crate::keyvault::open(&envelope,&key_password)?;
+    if crate::identity::fingerprint(&key.verifying_key().to_bytes())!=request.expected_author{
+        return Err(invalid("configured signing identity changed"));
+    }
+    let report=publish_attachment(path,&password,&key,&request.title,request.parents,&data)?;
+    serde_json::to_writer(io::stdout().lock(),&report).map_err(io::Error::other)
+}
+/// Return a fully validated attachment only, never a filesystem path or MIME.
+pub fn attachment_pipe(path:&Path)->io::Result<()>{
+    let mut input=io::stdin().lock();
+    let password=pipe_secret(&mut input)?;
+    let mut raw=Zeroizing::new(Vec::new());
+    input.take(65).read_to_end(&mut raw)?;
+    let id=std::str::from_utf8(&raw).map_err(io::Error::other)?;
+    if !valid_id(id){return Err(invalid("invalid attachment revision ID"));}
+    let session=ReadSession::open(path,&password)?;
+    let snapshot=parse(&session.payload)?;
+    let revision:SignedRevision=serde_json::from_slice(snapshot.revisions.get(id).ok_or_else(||invalid("revision not found"))?).map_err(io::Error::other)?;
+    if !crate::attachments::is_attachment(&revision.revision){return Err(invalid("not an attachment"));}
+    let manifest:Manifest=serde_json::from_slice(snapshot.objects.get(revision.revision.object.as_str()).ok_or_else(||invalid("missing manifest"))?).map_err(io::Error::other)?;
+    if manifest.length>WEB_ATTACHMENT_MAX as u64{return Err(invalid("attachment exceeds Web limit"));}
+    let mut output=io::stdout().lock();
+    for chunk in manifest.chunks{
+        output.write_all(snapshot.objects.get(chunk.as_str()).ok_or_else(||invalid("missing chunk"))?)?;
+    }
+    Ok(())
+}
+
 /// Hidden terminal query and passphrase input; explicit JSON results on stdout.
 pub fn query_interactive(path:&Path,action:&str,args:&[String])->io::Result<serde_json::Value>{
     let password=Zeroizing::new(rpassword::prompt_password("Library vault passphrase: ")?);

@@ -233,6 +233,8 @@ fn main()->io::Result<()>{
             json(&report)?;
             if !report.matches{return Err(err("experiment mismatch"));}
         },
+        [_,cmd,input,key] if cmd=="library-vault-attach-pipe"=>nexus::library_vault::attach_pipe(Path::new(input),Path::new(key))?,
+        [_,cmd,input] if cmd=="library-vault-attachment-pipe"=>nexus::library_vault::attachment_pipe(Path::new(input))?,
         [_,cmd,input,key] if cmd=="library-vault-publish-pipe"=>nexus::library_vault::publish_pipe(Path::new(input),Path::new(key))?,
         [_,cmd,input] if cmd=="library-vault-query-pipe"=>nexus::library_vault::query_pipe(Path::new(input))?,
         [_,cmd,input,args @ ..] if matches!(cmd.as_str(),"library-vault-browse"|"library-vault-read"|"library-vault-search")=>{

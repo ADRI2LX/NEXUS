@@ -28,7 +28,7 @@ def file_status(path, *, expected_size=None):
     return "acl_not_checked"
 
 
-def status(store, *, publishing=False, signing_key=None, trust_policy=False, trusted_only=False, peers=False):
+def status(store, *, publishing=False, signing_key=None, trust_policy=False, trusted_only=False, peers=False, private_library=None):
     if store is None:
         mode, session = "disabled", "not_applicable"
     elif isinstance(store, Vault):
@@ -42,6 +42,7 @@ def status(store, *, publishing=False, signing_key=None, trust_policy=False, tru
         "file_metadata": {"workspace": file_status(store.path if store is not None else None),
                           "signing_key": file_status(signing_key, expected_size=32) if publishing else "not_configured"},
         "signed_library": {"application_encryption": False, "integrity_audit": "not_performed"},
+        "private_signed_library": {"configured": private_library is not None, "session": ("locked" if private_library.is_locked else "unlocked") if private_library is not None else "not_applicable", "protected_author_configured": bool(private_library.author) if private_library is not None else False, "file_metadata": file_status(private_library.path if private_library is not None else None)},
         "publishing": {"mode": "raw_key_enabled" if publishing else "disabled"},
         "trust": {"configured": bool(trust_policy), "assistant_trusted_only": bool(trusted_only)},
         "peers": {"registry_configured": bool(peers)},
@@ -75,6 +76,7 @@ def view(report, csrf):
     items = [
         ("Private workspace", label, description, "/ide" if mode != "disabled" else None, "Open projects"),
         ("Signed knowledge", "Not encrypted by NEXUS", "Signatures establish integrity relative to a key, not factual truth. This page has not run an audit.", "/integrity", "Run integrity audit"),
+        ("Private signed library", "Session: "+report.get("private_signed_library",{}).get("session","not_applicable"), "Separate encrypted library. This status does not decrypt or audit documents. Protected author configured: "+str(report.get("private_signed_library",{}).get("protected_author_configured",False))+".", "/private-library", "Open private library"),
         ("Author signing", "Raw key enabled" if report["publishing"]["mode"] == "raw_key_enabled" else "Web publishing disabled",
          "The optional browser publisher uses a dedicated raw key, not an encrypted key vault. Keep private keys outside shared libraries. File: " + metadata[report["file_metadata"]["signing_key"]] + ".", "/compose" if report["publishing"]["mode"] == "raw_key_enabled" else None, "Review publishing"),
         ("Local trust", "Policy configured" if report["trust"]["configured"] else "No policy configured",

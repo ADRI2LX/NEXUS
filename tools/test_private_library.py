@@ -27,3 +27,9 @@ class PrivateLibraryTest(unittest.TestCase):
         self.assertIn("&lt;script&gt;",p.rejected_publication("token",request,True))
         with self.assertRaises(ValueError):p.parse(raw.replace(b"confirm=yes",b"confirm=no"),"token")
         with self.assertRaises(ValueError):p.parse(raw+b"&key=private","token")
+
+    def test_download_and_attachment_form(self):
+        ident="a"*64
+        self.assertEqual(p.parse(("csrf=token&action=download&id="+ident).encode(),"token"),{"action":"download","id":ident})
+        self.assertIn('enctype="multipart/form-data"',p.attachment_form("token"))
+        with self.assertRaises(ValueError):p.parse_upload("multipart/form-data; boundary=missing",b"garbage","token")

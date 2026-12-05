@@ -53,6 +53,29 @@ def run(binary):
                     assert status==200 and "secret fixture &lt;script&gt;proof&lt;/script&gt;" in body and "<script>" not in body
                     assert req(fields)[0]==200 and vault.read_bytes()==updated
                     assert req(dict(fields,parent="a"*64))[0]==400 and vault.read_bytes()==updated
+                    # Send a real browser-style multipart upload, including
+                    # binary bytes and an untrusted filename.
+                    boundary="NexusTestBoundary7391"
+                    fields2={"csrf":csrf,"title":"Binary evidence","parent":ident,"confirm":"yes"}
+                    payload=b"\x00\xff\x80\r\nprivate-binary-proof\x00"
+                    raw=b"".join(("--"+boundary+"\r\nContent-Disposition: form-data; name=\""+k+"\"\r\n\r\n"+v+"\r\n").encode() for k,v in fields2.items())
+                    raw+=("--"+boundary+"\r\nContent-Disposition: form-data; name=\"file\"; filename=\"test.html\"\r\nContent-Type: text/html\r\n\r\n").encode()+payload+("\r\n--"+boundary+"--\r\n").encode()
+                    def upload(data):
+                        request=urllib.request.Request(origin+"/private-library/upload",data=data,headers={"Origin":origin,"Content-Type":"multipart/form-data; boundary="+boundary})
+                        with opener.open(request,timeout=150) as response:return response.read().decode()
+                    body=upload(raw)
+                    attachment=re.search(r'name="id" value="([0-9a-f]{64})"',body).group(1)
+                    updated=vault.read_bytes()
+                    assert payload not in updated
+                    assert "Revision already exists" in upload(raw)
+                    assert vault.read_bytes()==updated
+                    request=urllib.request.Request(origin+"/private-library",data=urlencode({"csrf":csrf,"action":"download","id":attachment}).encode(),headers={"Origin":origin})
+                    with opener.open(request,timeout=150) as response:
+                        assert response.read()==payload
+                        assert response.headers["Content-Type"]=="application/octet-stream"
+                        assert response.headers["Content-Disposition"].endswith('.bin"')
+                        assert response.headers["Cache-Control"]=="no-store"
+                    assert req({"csrf":csrf,"action":"download","id":ident})[0]==400
                     assert req({"csrf":csrf,"action":"lock"})[0]==200
                     assert session.is_locked and not session._password and not session._key_password
                     assert req(fields)[0]==423 and vault.read_bytes()==updated

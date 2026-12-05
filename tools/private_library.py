@@ -1,5 +1,7 @@
 """Opt-in encrypted knowledge session for the loopback workspace."""
 import json
+from email import policy
+from email.parser import BytesParser
 import pathlib
 import secrets
 import subprocess
@@ -72,6 +74,37 @@ class Session:
             return self._run({"action":"publish","expected_author":self.author,"publication":request["publication"]},write=True)
         if request.get("action") not in ("status","browse","read","search"):raise ValueError("invalid query")
         return self._run(request)
+    def attach(self,metadata,data):
+        if not self.author:raise ValueError("private publishing disabled")
+        if len(data)>MAX_ATTACHMENT:raise ValueError("attachment too large")
+        request=dict(metadata,expected_author=self.author)
+        raw=json.dumps(request,ensure_ascii=False,separators=(",",":")).encode("utf-8")
+        if len(raw)>32768:raise ValueError("metadata too large")
+        return self._binary("library-vault-attach-pipe",raw,data,write=True)
+    def download(self,ident):
+        if not valid_id(ident):raise ValueError("invalid attachment ID")
+        return self._binary("library-vault-attachment-pipe",ident.encode("ascii"),b"",write=False)
+    def _binary(self,command,raw,data,*,write):
+        with self._mutex:
+            if self.is_locked:raise Locked("Private library locked")
+            private_file(self.path)
+            frame=bytearray()
+            try:
+                frame.extend(len(self._password).to_bytes(4,"big"));frame.extend(self._password)
+                args=[str(self.binary),command,str(self.path)]
+                if write:
+                    private_file(self.author_key)
+                    args.append(str(self.author_key))
+                    frame.extend(len(self._key_password).to_bytes(4,"big"));frame.extend(self._key_password)
+                    frame.extend(len(raw).to_bytes(4,"big"))
+                frame.extend(raw);frame.extend(data)
+                result=subprocess.run(args,input=frame,capture_output=True,timeout=120)
+                if result.returncode or len(result.stdout)>MAX_ATTACHMENT:raise ValueError("attachment operation rejected")
+                response=json.loads(result.stdout) if write else result.stdout
+                self._arm()
+                return response
+            finally:
+                for i in range(len(frame)):frame[i]=0
     def _run(self,request,write=False):
         with self._mutex:
             if self.is_locked:raise Locked("Private library locked")
@@ -97,7 +130,39 @@ class Session:
             finally:
                 for i in range(len(frame)):frame[i]=0
 
+MAX_ATTACHMENT=8*1024*1024
+MAX_UPLOAD=MAX_ATTACHMENT+65536
 MAX_FORM=512*1024
+def parse_upload(content_type,raw,csrf):
+    # Browser multipart only. Do not use cgi, temporary files, client filenames,
+    # nested MIME, or content-transfer decoding for untrusted uploads.
+    if len(raw)>MAX_UPLOAD or len(content_type)>256 or "\r" in content_type or "\n" in content_type:
+        raise ValueError("invalid multipart request")
+    message=BytesParser(policy=policy.default).parsebytes(b"Content-Type: "+content_type.encode("ascii")+b"\r\nMIME-Version: 1.0\r\n\r\n"+raw)
+    if message.get_content_type()!="multipart/form-data" or not message.is_multipart() or message.defects:
+        raise ValueError("invalid multipart")
+    parts=list(message.iter_parts())
+    if len(parts)!=5:raise ValueError("invalid upload fields")
+    fields={}
+    for part in parts:
+        if part.is_multipart() or part.defects or part.get_content_disposition()!="form-data" or part.get("Content-Transfer-Encoding") is not None:
+            raise ValueError("invalid upload part")
+        name=part.get_param("name",header="content-disposition")
+        if name not in ("csrf","title","parent","confirm","file") or name in fields:
+            raise ValueError("invalid upload field")
+        data=part.get_payload(decode=True)
+        if not isinstance(data,bytes):raise ValueError("invalid part")
+        if name=="file":
+            if part.get_filename() is None or len(data)>MAX_ATTACHMENT:raise ValueError("invalid attachment")
+            fields[name]=data
+        else:
+            if part.get_filename() is not None or len(data)>4096:raise ValueError("invalid metadata")
+            fields[name]=data.decode("utf-8","strict")
+    if not secrets.compare_digest(fields["csrf"].encode("utf-8"),csrf.encode("ascii")):raise PermissionError("csrf")
+    title=fields["title"].strip();parent=fields["parent"].strip()
+    if fields["confirm"]!="yes" or not title or len(title.encode("utf-8"))>800 or "\0" in title or (parent and not valid_id(parent)):
+        raise ValueError("invalid attachment metadata")
+    return {"title":title,"parents":[parent] if parent else []},fields["file"]
 def valid_id(value):
     return isinstance(value,str) and len(value)==64 and all(c in "0123456789abcdef" for c in value)
 def parse(raw,csrf):
@@ -113,10 +178,10 @@ def parse(raw,csrf):
         offset=int(fields["offset"])
         if not 0<=offset<=8192:raise ValueError("offset")
         return {"action":"browse","offset":offset,"limit":20}
-    if action=="read" and set(fields)=={"id"}:
+    if action in ("read","download") and set(fields)=={"id"}:
         ident=fields["id"]
         if len(ident)!=64 or any(c not in "0123456789abcdef" for c in ident):raise ValueError("id")
-        return {"action":"read","id":ident}
+        return {"action":action,"id":ident}
     if action=="search" and set(fields)=={"query"}:
         if not 0<len(fields["query"].encode("utf-8"))<=4096:raise ValueError("query")
         return {"action":"search","query":fields["query"],"limit":20}
@@ -139,6 +204,8 @@ def form(csrf,action,content):
 def button(csrf,action,label,**fields):
     return form(csrf,action,''.join('<input type="hidden" name="'+esc(k)+'" value="'+esc(v)+'">' for k,v in fields.items())+'<button>'+esc(label)+'</button>')
 
+def attachment_form(csrf):
+    return '<section class="panel"><h2>Publish private attachment</h2><p>Up to 8 MiB per upload. File name and MIME type are not trusted or retained. The title is signed.</p><form method="post" enctype="multipart/form-data" action="/private-library/upload" class="fields"><input type="hidden" name="csrf" value="'+esc(csrf)+'"><label>Title<input name="title" maxlength="200" required></label><label>Parent revision (optional)<input name="parent" maxlength="64"></label><label>File<input type="file" name="file" required></label><label><input type="checkbox" name="confirm" value="yes" required> Sign and store this file in the encrypted library</label><button>Upload signed attachment</button></form></section>'
 def editor(csrf,publication=None):
     data=publication or {}
     parents=data.get("parents",[]);sources=data.get("sources",[])
@@ -156,12 +223,13 @@ def view(session,csrf,request=None,result=None):
     body='<section class="hero"><div class="eyebrow">Private knowledge</div><h1>Encrypted library</h1><p>Signed knowledge in a separately configured encrypted vault.</p></section>'
     if session is None:return body+'<div class="notice">Not configured. Start NEXUS with --signed-library-vault pointing to an existing vault. The ordinary library is separate.</div>'
     if session.is_locked:return body+'<div class="notice">Private library locked. Restart NEXUS from the terminal to unlock.</div>'
-    body+='<div class="notice">Local session only. Documents displayed here are plaintext in the browser. Locking cannot erase already displayed pages. No network exchange or attachment export through this screen.</div>'
+    body+='<div class="notice">Local session only. Documents displayed here are plaintext in the browser. Locking cannot erase already displayed pages. No network exchange through this screen. Explicit downloads are plaintext files.</div>'
     body+=button(csrf,"lock","Lock private library")
     body+=form(csrf,"search",'<label>Search private knowledge<input name="query" maxlength="1024" autocomplete="off" required></label><button>Search</button>')
     body+=button(csrf,"browse","Browse signed documents",offset=0)
     if session.author:
         body+='<p>Enabled signing identity: <code>'+esc(session.author)+'</code></p>'+button(csrf,"compose","New signed document",parent="")
+        body+=attachment_form(csrf)
     else:body+='<p class="muted">Read-only session. Protected signing key not configured.</p>'
     if request is None:return body
     action=request["action"]
@@ -185,6 +253,9 @@ def view(session,csrf,request=None,result=None):
     elif action=="read":
         body+='<section class="panel"><h2>'+esc(result["title"])+'</h2><p>Author fingerprint: <code>'+esc(result["author"])+'</code></p><p>'+esc(result["kind"])+' · '+esc(result["bytes"])+' bytes</p>'
         if result["text"] is not None:body+='<pre>'+esc(result["text"])+'</pre>'
+        if result["kind"]=="attachment":
+            if result["bytes"]<=MAX_ATTACHMENT:body+=button(csrf,"download","Download plaintext attachment",id=result["id"])
+            else:body+='<p>Use the terminal to extract this larger attachment.</p>'
         if result["truncated"]:body+='<p>Preview truncated.</p>'
         body+='<h3>Declared sources</h3><ul>'+''.join('<li>'+esc(s)+'</li>' for s in result["sources"])+'</ul><h3>Parent revisions</h3>'
         if session.author:body+=button(csrf,"compose","Create child revision",parent=result["id"])
