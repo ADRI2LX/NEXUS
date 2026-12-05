@@ -77,9 +77,19 @@ pub struct SelectionReport{
 /// Download into a fresh staging library, audit it, then import signed revisions.
 /// No old staging contents can accidentally enter the destination.
 pub fn pull_selection(addr:SocketAddr,name:&str,dest:&crate::history::History,ca:&Path,cert:&Path,private_key:&Path)->io::Result<SelectionReport>{
-    use std::io::{Read,Write};
     let temp=tempfile::tempdir()?;
     let stage=crate::history::History{objects:temp.path().join("objects"),revisions:temp.path().join("revisions")};
+    pull_selection_cached(addr,name,dest,&stage,ca,cert,private_key)
+}
+/// Cache is caller-owned and must be private, dedicated to a single selection, and quiescent.
+pub fn pull_selection_cached(addr:SocketAddr,name:&str,dest:&crate::history::History,stage:&crate::history::History,ca:&Path,cert:&Path,private_key:&Path)->io::Result<SelectionReport>{
+    use std::io::{Read,Write};
+    for p in [&stage.objects,&stage.revisions,&dest.objects,&dest.revisions]{
+        std::fs::create_dir_all(p)?;
+        if !std::fs::symlink_metadata(p)?.is_dir(){return Err(crate::invalid("store must be a real directory"));}
+    }
+    let paths=[&stage.objects,&stage.revisions,&dest.objects,&dest.revisions].iter().map(std::fs::canonicalize).collect::<Result<Vec<_>,_>>()?;
+    for i in 0..paths.len(){for j in i+1..paths.len(){if paths[i].starts_with(&paths[j])||paths[j].starts_with(&paths[i]){return Err(crate::invalid("overlapping cache or library stores"));}}}
     let config=Arc::new(ClientConfig::builder().with_root_certificates(roots(ca)?).with_client_auth_cert(certs(cert)?,key(private_key)?).map_err(error)?);
     let name=ServerName::try_from(name.to_owned()).map_err(error)?;
     let socket=TcpStream::connect_timeout(&addr,Duration::from_secs(10))?;configure(&socket)?;
@@ -90,7 +100,7 @@ pub fn pull_selection(addr:SocketAddr,name:&str,dest:&crate::history::History,ca
     if &magic!=LIBRARY_MAGIC{return Err(crate::invalid("unknown library protocol"));}
     let objects=crate::network::pull_reusing(&mut stream,&stage.objects,&dest.objects)?;
     let revisions=crate::network::pull_reusing(&mut stream,&stage.revisions,&dest.revisions)?;
-    let audit=crate::audit::inspect(&stage)?;
+    let audit=crate::audit::inspect(stage)?;
     if !audit.issues.is_empty()||audit.orphan_objects!=0||audit.revisions==0{return Err(crate::invalid("received library failed audit"));}
-    Ok(SelectionReport{imported:dest.import(&stage)?,objects,revisions})
+    Ok(SelectionReport{imported:dest.import(stage)?,objects,revisions})
 }

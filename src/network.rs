@@ -68,18 +68,32 @@ pub struct TransferStats{
     pub reused:usize,
     pub downloaded_bytes:u64,
     pub reused_bytes:u64,
+    pub resumed:usize,
+    pub resumed_bytes:u64,
 }
 /// Reuse only locally verified objects announced by this peer. The staging
-/// directory must be fresh; unrelated local objects never enter it.
+/// directory may retain a previous partial transfer of the same selection.
+/// Reject any unexpected cached entries before accepting new data.
 pub(crate) fn pull_reusing<S:Read+Write>(s:&mut S,stage:&Path,local:&Path)->io::Result<TransferStats>{
     std::fs::create_dir_all(stage)?;
     s.write_all(MAGIC)?;s.flush()?;
     let ids:Vec<String>=serde_json::from_slice(&recv(s,MAX_IDS*68+2)?).map_err(io::Error::other)?;
     let unique:BTreeSet<_>=ids.iter().collect();
     if ids.len()>MAX_IDS||unique.len()!=ids.len()||ids.iter().any(|id|!valid_id(id)){return Err(invalid("invalid inventory"));}
+    for entry in std::fs::read_dir(stage)?{
+        let entry=entry?;
+        let name=entry.file_name().into_string().map_err(|_|invalid("invalid cache filename"))?;
+        if !unique.contains(&name)||!entry.file_type()?.is_file(){return Err(invalid("cache contains unexpected entries; use a new cache"));}
+    }
     let mut stats=TransferStats::default();
     let mut remaining=SESSION_BYTES;
     for id in ids{
+        if std::fs::symlink_metadata(stage.join(&id)).is_ok(){
+            let data=get(stage,&id)?;
+            debit(&mut remaining,data.len())?;
+            stats.resumed+=1;stats.resumed_bytes+=data.len() as u64;
+            continue;
+        }
         let (data,reused)=match std::fs::symlink_metadata(local.join(&id)){
             Ok(_)=>(get(local,&id)?,true),
             Err(e) if e.kind()==io::ErrorKind::NotFound=>{
@@ -171,6 +185,37 @@ mod tests {
         assert_eq!(stats.downloaded_bytes,3);assert_eq!(stats.reused_bytes,6);
         assert_eq!(get(&stage,&shared).unwrap(),b"shared");assert_eq!(get(&stage,&fresh).unwrap(),b"new");
         assert!(!stage.join(private).exists());
+    }
+    #[test]
+    fn interruption_resume_and_cache_rejection(){
+        let t=tempfile::tempdir().unwrap();
+        let src=t.path().join("source");let local=t.path().join("local");let stage=t.path().join("stage");
+        put(&src,b"first payload").unwrap();put(&src,b"second payload").unwrap();
+        let ids=list(&src).unwrap();let first=ids[0].clone();
+        let listener=TcpListener::bind("127.0.0.1:0").unwrap();let addr=listener.local_addr().unwrap();
+        let source=src.clone();
+        let worker=std::thread::spawn(move||{
+            let (mut s,_)=listener.accept().unwrap();configure(&s).unwrap();
+            let mut magic=[0;8];s.read_exact(&mut magic).unwrap();assert_eq!(&magic,MAGIC);
+            let ids=list(&source).unwrap();send(&mut s,&serde_json::to_vec(&ids).unwrap()).unwrap();
+            let id=recv(&mut s,64).unwrap();assert_eq!(id,ids[0].as_bytes());
+            send(&mut s,&get(&source,&ids[0]).unwrap()).unwrap();
+            let id=recv(&mut s,64).unwrap();assert_eq!(id,ids[1].as_bytes());
+            // Truncated second frame: only the completed first object can survive.
+            s.write_all(&100u32.to_be_bytes()).unwrap();s.write_all(b"partial").unwrap();drop(s);
+            serve_session(listener.accept().unwrap().0,&source).unwrap();
+            assert!(serve_session(listener.accept().unwrap().0,&source).is_err());
+        });
+        let mut socket=TcpStream::connect(addr).unwrap();configure(&socket).unwrap();
+        assert!(pull_reusing(&mut socket,&stage,&local).is_err());drop(socket);
+        assert_eq!(list(&stage).unwrap(),vec![first.clone()]);assert!(!local.exists());
+        let mut socket=TcpStream::connect(addr).unwrap();configure(&socket).unwrap();
+        let stats=pull_reusing(&mut socket,&stage,&local).unwrap();drop(socket);
+        assert_eq!(stats.resumed,1);assert_eq!(stats.downloaded,1);assert_eq!(list(&stage).unwrap(),ids);
+        put(&stage,b"unrelated").unwrap();
+        let mut socket=TcpStream::connect(addr).unwrap();configure(&socket).unwrap();
+        assert!(pull_reusing(&mut socket,&stage,&local).is_err());drop(socket);
+        worker.join().unwrap();
     }
     #[test]
     fn loopback_incremental() {
