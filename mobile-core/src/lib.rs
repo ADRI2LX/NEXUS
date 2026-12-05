@@ -154,6 +154,38 @@ mod android{
 mod tests{
     use super::*;
     #[test]
+    fn signed_library_abi_migration_and_reopen(){
+        use nexus_knowledge::{Capsule,Revision,SignedRevision};
+        let dir=tempfile::tempdir().unwrap();
+        let key=ed25519_dalek::SigningKey::from_bytes(&[17;32]);
+        let make=|text:&str|{
+            let signed=SignedRevision::sign(Revision{title:text.into(),object:blake3::hash(text.as_bytes()).to_hex().to_string(),parents:vec![],sources:vec![]},&key);
+            let id=signed.id();
+            let capsule=serde_json::to_string(&Capsule{format:"nexus-text-capsule-v1".into(),id:id.clone(),signed,text:text.into()}).unwrap();
+            (id,capsule)
+        };
+        let (first,legacy)=make("Éducation");
+        let (second,capsule)=make("Maji");
+        std::fs::write(dir.path().join("signed-text.json"),legacy).unwrap();
+        let call=|action:&str,id:&str,capsule:&str|->Option<serde_json::Value>{
+            let req=serde_json::to_vec(&serde_json::json!({"root":dir.path().to_str().unwrap(),"action":action,"id":id,"capsule":capsule})).unwrap();
+            let mut out=vec![0u8;LIBRARY_IO];
+            let n=unsafe{nexus_signed_library(req.as_ptr(),req.len(),out.as_mut_ptr(),out.len())};
+            if n<0{return None;}
+            serde_json::from_slice(&out[..n as usize]).ok()
+        };
+        assert_eq!(call("list","","").unwrap().as_array().unwrap().len(),1);
+        assert_eq!(call("read",&first,"").unwrap()["text"],"Éducation");
+        assert_eq!(call("import","",&capsule).unwrap()["id"],second.as_str());
+        assert_eq!(call("import","",&capsule).unwrap()["id"],second.as_str());
+        assert_eq!(call("list","","").unwrap().as_array().unwrap().len(),2);
+        assert!(call("import","","invalid").is_none());
+        assert!(call("read","../secret","").is_none());
+        std::fs::write(dir.path().join("signed-library").join(format!("{second}.json")),b"tampered").unwrap();
+        assert!(call("read",&second,"").is_none());
+        assert!(dir.path().join("signed-text.json").exists());
+    }
+    #[test]
     fn discovery_invalid_abi(){
         let mut out=[42u8;64];let target=b"8.8.8.8:45879";
         assert_eq!(unsafe{nexus_discover_peers(target.as_ptr(),target.len(),out.as_mut_ptr(),out.len())},-1);

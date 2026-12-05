@@ -10,14 +10,18 @@ def main(binary):
         def run(*args,check=True):return subprocess.run([str(binary),*map(str,args)],check=check,capture_output=True,encoding="utf-8",timeout=30)
         pin=run("keygen",key).stdout.strip()
         artifact=root/"nexus.apk";artifact.write_bytes(b"synthetic package")
-        manifest=root/"release.json";run("sign-update",key,"0.79.0","android",artifact,manifest)
-        assert json.loads(run("check-update",manifest,pin,"0.78.0","android").stdout)["status"]=="update_available"
-        assert json.loads(run("check-update",manifest,pin,"0.80.0","android").stdout)["status"]=="older_version_rejected"
-        assert run("check-update",manifest,"0"*64,"0.78.0","android",check=False).returncode!=0
-        assert run("check-update",manifest,pin,"0.78.0","ios",check=False).returncode!=0
-        assert json.loads(run("verify-update-package",manifest,pin,"0.78.0","android",artifact).stdout)["package_verified"]
+        current=run("version").stdout.strip()
+        major,minor,patch=map(int,current.split("."))
+        newer=f"{major}.{minor+1}.0"
+        later=f"{major}.{minor+2}.0"
+        manifest=root/"release.json";run("sign-update",key,newer,"android",artifact,manifest)
+        assert json.loads(run("check-update",manifest,pin,current,"android").stdout)["status"]=="update_available"
+        assert json.loads(run("check-update",manifest,pin,later,"android").stdout)["status"]=="older_version_rejected"
+        assert run("check-update",manifest,"0"*64,current,"android",check=False).returncode!=0
+        assert run("check-update",manifest,pin,current,"ios",check=False).returncode!=0
+        assert json.loads(run("verify-update-package",manifest,pin,current,"android",artifact).stdout)["package_verified"]
         artifact.write_bytes(b"altered package")
-        assert run("verify-update-package",manifest,pin,"0.78.0","android",artifact,check=False).returncode!=0
+        assert run("verify-update-package",manifest,pin,current,"android",artifact,check=False).returncode!=0
         doc=root/"lesson.txt";doc.write_bytes("Éducation et maji".encode())
         rid=run("publish",lib,key,"Lesson",doc).stdout.strip()
         capsule=root/"capsule.json";run("export-signed-text",lib,rid,capsule)

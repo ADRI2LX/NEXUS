@@ -12,3 +12,8 @@ nexus-knowledge = { path = "../crates/knowledge" }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
+
+[dev-dependencies]
+ed25519-dalek = "2"
+blake3 = "1"
+tempfile = "3"
