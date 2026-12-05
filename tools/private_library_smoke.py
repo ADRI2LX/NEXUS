@@ -90,9 +90,20 @@ def run(binary):
                     status,body,_=req({"csrf":csrf,"action":"quote","id":ident,"quote":"nonexistent quote"})
                     assert status==200 and "Exact quotation not found" in body
                     assert req({"csrf":csrf,"action":"quote","id":attachment,"quote":"binary"})[0]==400
+                    status,body,_=req(dict(fields,text="revised <script>text</script>",parent=ident,source="source two"))
+                    assert status==200 and "Signed revision published" in body
+                    child=re.search(r'name="id" value="([0-9a-f]{64})"',body).group(1)
+                    updated=vault.read_bytes()
+                    status,body,_=req({"csrf":csrf,"action":"compare","before":ident,"after":child})
+                    assert status==200 and "1 added lines" in body and "1 removed lines" in body and "Direct child" in body
+                    assert "source two" in body and "&lt;script&gt;text&lt;/script&gt;" in body and "<script>" not in body
+                    status,body,_=req({"csrf":csrf,"action":"compare","before":ident,"after":attachment})
+                    assert status==200 and "attachment_metadata_only" in body
+                    assert req({"csrf":csrf,"action":"compare","before":ident,"after":"0"*64})[0]==400
                     assert vault.read_bytes()==updated
                     assert req({"csrf":csrf,"action":"lock"})[0]==200
                     assert req({"csrf":csrf,"action":"provenance","id":attachment})[0]==423
+                    assert req({"csrf":csrf,"action":"compare","before":ident,"after":child})[0]==423
                     assert session.is_locked and not session._password and not session._key_password
                     assert req(fields)[0]==423 and vault.read_bytes()==updated
                     assert req(path="/private-library?query=secret")[0]==400

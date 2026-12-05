@@ -62,3 +62,8 @@ class PrivateLibraryTest(unittest.TestCase):
             path.unlink()
             self.assertEqual(p.trust_summary(result,"provenance",path)["policy_state"],"unavailable")
             self.assertEqual(p.trust_summary(result,"provenance",None)["policy_state"],"not configured")
+
+    def test_comparison_form(self):
+        a,b="a"*64,"b"*64
+        self.assertEqual(p.parse(("csrf=token&action=compare&before="+a+"&after="+b).encode(),"token"),{"action":"compare","before":a,"after":b})
+        with self.assertRaises(ValueError):p.parse(("csrf=token&action=compare&before="+a+"&after=../path").encode(),"token")

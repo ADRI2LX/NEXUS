@@ -72,7 +72,7 @@ class Session:
         if request.get("action")=="publish":
             if not self.author:raise ValueError("private publishing disabled")
             return self._run({"action":"publish","expected_author":self.author,"publication":request["publication"]},write=True)
-        if request.get("action") not in ("status","browse","read","search","provenance","quote"):raise ValueError("invalid query")
+        if request.get("action") not in ("status","browse","read","search","provenance","quote","compare"):raise ValueError("invalid query")
         return self._run(request)
     def attach(self,metadata,data):
         if not self.author:raise ValueError("private publishing disabled")
@@ -182,6 +182,9 @@ def parse(raw,csrf):
         ident=fields["id"]
         if len(ident)!=64 or any(c not in "0123456789abcdef" for c in ident):raise ValueError("id")
         return {"action":action,"id":ident}
+    if action=="compare" and set(fields)=={"before","after"}:
+        if not valid_id(fields["before"]) or not valid_id(fields["after"]):raise ValueError("invalid comparison IDs")
+        return {"action":"compare","before":fields["before"],"after":fields["after"]}
     if action=="quote" and set(fields)=={"id","quote"}:
         if not valid_id(fields["id"]) or not fields["quote"].strip() or len(fields["quote"].encode("utf-8"))>8192:
             raise ValueError("invalid quotation")
@@ -295,15 +298,32 @@ def view(session,csrf,request=None,result=None):
             if offset:body+=button(csrf,"browse","Previous page",offset=max(0,offset-20))
             if offset+20<result["total"]:body+=button(csrf,"browse","Next page",offset=offset+20)
         body+='</section>'
+    elif action=="compare":
+        body+='<section class="panel"><h2>Authenticated revision comparison</h2><p>Before: '+esc(result["before_title"])+' · After: '+esc(result["after_title"])+'</p>'
+        body+=button(csrf,"read","Read before",id=result["before_id"])+button(csrf,"read","Read after",id=result["after_id"])
+        body+='<p>Before author: <code>'+esc(result["before_author"])+'</code></p><p>After author: <code>'+esc(result["after_author"])+'</code></p>'
+        body+='<p>'+("Same signed content object" if result["same_content"] else "Different signed content objects")+' · '+("Direct child" if result["direct_child"] else "Direct parent" if result["direct_parent"] else "Same revision" if result["same_revision"] else "No direct parent-child link")+'</p>'
+        for key,label in (("sources_added","Sources added"),("sources_removed","Sources removed")):
+            body+='<h3>'+label+'</h3><ul>'+''.join('<li>'+esc(source)+'</li>' for source in result[key])+'</ul>'
+        diff=result["diff"]
+        if diff is not None:
+            body+='<h3>Text changes</h3><p>'+esc(diff["added"])+' added lines · '+esc(diff["removed"])+' removed lines</p>'
+            for change in diff["changes"]:
+                body+='<p>'+esc(change["kind"])+' · Line '+esc(change["line"])+'</p><pre>'+esc(change["text"])+('</pre><p>Line preview truncated.</p>' if change["truncated"] else '</pre>')
+            if diff["omitted_changes"]:body+='<p>'+esc(diff["omitted_changes"])+' additional changes not displayed.</p>'
+        else:body+='<p>Metadata-only comparison: '+esc(result["diff_status"])+'. No textual differences assessed.</p>'
+        body+='<div class="notice">Content changes and declared sources do not establish factual contradiction or truth.</div></section>'
     elif action=="provenance":
         revision=result["revision"]
         body+='<section class="panel"><h2>Verified revision provenance</h2><p>'+esc(revision["title"])+'</p><div class="notice">Signature and stored history verified. Declared sources, author credibility and factual truth are not verified.</div>'
         body+='<p>Ancestors: '+esc(result["ancestor_count"])+' · Direct children: '+esc(result["children_total"])+'</p>'
         body+=button(csrf,"read","Read current revision",id=revision["id"])
         body+='<h3>Direct parents</h3>'
-        for ident in revision["parents"]:body+=button(csrf,"provenance",ident,id=ident)
+        for ident in revision["parents"]:
+            body+=button(csrf,"provenance",ident,id=ident)+button(csrf,"compare","Compare parent to current",before=ident,after=revision["id"])
         body+='<h3>Direct children (up to 100)</h3>'
-        for ident in result["direct_children"]:body+=button(csrf,"provenance",ident,id=ident)
+        for ident in result["direct_children"]:
+            body+=button(csrf,"provenance",ident,id=ident)+button(csrf,"compare","Compare current to child",before=revision["id"],after=ident)
         body+='<h3>Authors of this revision and its ancestors</h3><ul>'
         for author in result["authors"]:
             status=author.get("trust_status","not assessed")
@@ -324,6 +344,7 @@ def view(session,csrf,request=None,result=None):
     elif action=="read":
         body+='<section class="panel"><h2>'+esc(result["title"])+'</h2><p>Author fingerprint: <code>'+esc(result["author"])+'</code></p><p>'+esc(result["kind"])+' · '+esc(result["bytes"])+' bytes</p>'
         body+=button(csrf,"provenance","Explore verified provenance",id=result["id"])
+        body+=form(csrf,"compare",'<input type="hidden" name="before" value="'+esc(result["id"])+'"><label>Compare to revision ID<input name="after" maxlength="64" required></label><button>Compare revisions</button>')
         if result["text"] is not None:
             body+='<pre>'+esc(result["text"])+'</pre>'
             body+=form(csrf,"quote",'<input type="hidden" name="id" value="'+esc(result["id"])+'"><label>Verify literal quotation<textarea name="quote" maxlength="2048" required></textarea></label><button>Verify exact quotation</button>')

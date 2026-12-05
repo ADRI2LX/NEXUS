@@ -200,6 +200,68 @@ pub struct PrivateQuote{
     pub context:Option<String>,
     pub factual_truth_verified:bool,
 }
+#[derive(Serialize)]
+pub struct LineChange{
+    pub kind:&'static str,
+    pub line:usize,
+    pub text:String,
+    pub truncated:bool,
+}
+#[derive(Serialize)]
+pub struct LineDiff{
+    pub added:usize,pub removed:usize,
+    pub changes:Vec<LineChange>,
+    pub omitted_changes:usize,
+}
+#[derive(Serialize)]
+pub struct PrivateComparison{
+    pub before_id:String,pub after_id:String,
+    pub before_title:String,pub after_title:String,
+    pub before_author:String,pub after_author:String,
+    pub same_content:bool,
+    pub same_revision:bool,
+    pub direct_child:bool,pub direct_parent:bool,
+    pub sources_added:Vec<String>,pub sources_removed:Vec<String>,
+    pub diff:Option<LineDiff>,
+    pub diff_status:&'static str,
+    pub factual_contradiction_assessed:bool,
+}
+// Deterministic bounded LCS over interned exact lines, retaining line endings.
+// At most 1000 lines per document and 1,002,001 u16 cells. Large texts get
+// metadata-only comparisons, not misleading partial equality claims.
+fn line_diff(before:&str,after:&str)->Option<LineDiff>{
+    if before.len()>128*1024||after.len()>128*1024{return None;}
+    let a:Vec<&str>=before.split_inclusive('\n').take(1001).collect();
+    let b:Vec<&str>=after.split_inclusive('\n').take(1001).collect();
+    if a.len()>1000||b.len()>1000{return None;}
+    let mut ids=BTreeMap::<&str,usize>::new();
+    let mut intern=|line|{let next=ids.len();*ids.entry(line).or_insert(next)};
+    let x:Vec<usize>=a.iter().map(|&line|intern(line)).collect();
+    let y:Vec<usize>=b.iter().map(|&line|intern(line)).collect();
+    let width=y.len()+1;
+    let mut dp=vec![0u16;(x.len()+1)*width];
+    for i in (0..x.len()).rev(){
+        for j in (0..y.len()).rev(){
+            dp[i*width+j]=if x[i]==y[j]{1+dp[(i+1)*width+j+1]}
+                else{dp[(i+1)*width+j].max(dp[i*width+j+1])};
+        }
+    }
+    let mut result=LineDiff{added:0,removed:0,changes:vec![],omitted_changes:0};
+    let(mut i,mut j)=(0,0);
+    while i<x.len()||j<y.len(){
+        if i<x.len()&&j<y.len()&&x[i]==y[j]{i+=1;j+=1;continue;}
+        let (kind,line,text)=if i<x.len()&&(j==y.len()||dp[(i+1)*width+j]>=dp[i*width+j+1]){
+            let old=i;i+=1;result.removed+=1;("removed",old+1,a[old])
+        }else{
+            let new=j;j+=1;result.added+=1;("added",new+1,b[new])
+        };
+        if result.changes.len()<200{
+            let preview:String=text.chars().take(500).collect();
+            result.changes.push(LineChange{kind,line,truncated:preview.len()<text.len(),text:preview});
+        }else{result.omitted_changes+=1;}
+    }
+    Some(result)
+}
 pub struct ReadSession{payload:Zeroizing<Vec<u8>>,report:Report}
 impl ReadSession{
     pub fn open(path:&Path,password:&[u8])->io::Result<Self>{
@@ -290,6 +352,34 @@ impl ReadSession{
         Ok(PrivateQuote{source_revision:id.into(),source_author:crate::identity::fingerprint(&r.author),
             exact_match:offset.is_some(),byte_offset:offset,context,factual_truth_verified:false})
     }
+    /// Compare two immutable signed revisions in the same authenticated vault.
+    /// Equality uses signed object IDs; textual diff is separately bounded.
+    pub fn compare(&self,before:&str,after:&str)->io::Result<PrivateComparison>{
+        if !valid_id(before)||!valid_id(after){return Err(invalid("invalid revision ID"));}
+        let snapshot=parse(&self.payload)?;
+        let a:SignedRevision=serde_json::from_slice(snapshot.revisions.get(before).ok_or_else(||invalid("before revision not found"))?).map_err(io::Error::other)?;
+        let b:SignedRevision=serde_json::from_slice(snapshot.revisions.get(after).ok_or_else(||invalid("after revision not found"))?).map_err(io::Error::other)?;
+        let ab=snapshot.objects.get(a.revision.object.as_str()).ok_or_else(||invalid("missing before object"))?;
+        let bb=snapshot.objects.get(b.revision.object.as_str()).ok_or_else(||invalid("missing after object"))?;
+        let attachment=crate::attachments::is_attachment(&a.revision)||crate::attachments::is_attachment(&b.revision);
+        let (diff,diff_status)=if attachment{(None,"attachment_metadata_only")}else{
+            match (std::str::from_utf8(ab),std::str::from_utf8(bb)){
+                (Ok(old),Ok(new))=>match line_diff(old,new){Some(d)=>(Some(d),"complete_counts"),None=>(None,"text_limit")},
+                _=>(None,"binary_metadata_only")
+            }
+        };
+        let sa:BTreeSet<&str>=a.revision.sources.iter().map(String::as_str).filter(|s|*s!=crate::attachments::MARKER).collect();
+        let sb:BTreeSet<&str>=b.revision.sources.iter().map(String::as_str).filter(|s|*s!=crate::attachments::MARKER).collect();
+        let sources_added=sb.difference(&sa).map(|s|(*s).to_owned()).collect();
+        let sources_removed=sa.difference(&sb).map(|s|(*s).to_owned()).collect();
+        Ok(PrivateComparison{before_id:before.into(),after_id:after.into(),
+            before_title:a.revision.title.clone(),after_title:b.revision.title.clone(),
+            before_author:crate::identity::fingerprint(&a.author),after_author:crate::identity::fingerprint(&b.author),
+            same_content:a.revision.object==b.revision.object,same_revision:before==after,
+            direct_child:b.revision.parents.iter().any(|p|p==before),
+            direct_parent:a.revision.parents.iter().any(|p|p==after),
+            sources_added,sources_removed,diff,diff_status,factual_contradiction_assessed:false})
+    }
     pub fn search(&self,query:&str,limit:usize)->io::Result<Vec<crate::search::Hit>>{
         if limit==0||limit>100{return Err(invalid("invalid search limit"));}
         let terms=crate::search::query_terms(query)?;
@@ -314,7 +404,7 @@ impl ReadSession{
 
 #[derive(Deserialize)]
 #[serde(tag="action",rename_all="snake_case",deny_unknown_fields)]
-enum PrivateQuery{Status,Browse{offset:usize,limit:usize},Read{id:String},Search{query:String,limit:usize},Provenance{id:String},Quote{id:String,quote:String}}
+enum PrivateQuery{Status,Browse{offset:usize,limit:usize},Read{id:String},Search{query:String,limit:usize},Provenance{id:String},Quote{id:String,quote:String},Compare{before:String,after:String}}
 /// Private local subprocess protocol: length-prefixed passphrase, then bounded JSON.
 /// Paths are launcher-configured; document IDs and search queries stay off argv.
 pub fn query_pipe(path:&Path)->io::Result<()>{
@@ -335,6 +425,7 @@ pub fn query_pipe(path:&Path)->io::Result<()>{
         PrivateQuery::Search{query,limit}=>serde_json::to_vec(&session.search(&query,limit)?),
         PrivateQuery::Provenance{id}=>serde_json::to_vec(&session.provenance(&id)?),
         PrivateQuery::Quote{id,quote}=>serde_json::to_vec(&session.quote(&id,&quote)?),
+        PrivateQuery::Compare{before,after}=>serde_json::to_vec(&session.compare(&before,&after)?),
     }.map_err(io::Error::other)?;
     if response.len()>8*1024*1024{return Err(invalid("private response too large"));}
     io::stdout().lock().write_all(&response)
@@ -1356,5 +1447,28 @@ mod private_truth_tests{
         assert!(!q.factual_truth_verified);
         assert!(!session.quote(&a,"42 élèves").unwrap().exact_match);
         assert!(session.quote(&a,"").is_err());
+        let comparison=session.compare(&a,&b).unwrap();
+        assert!(comparison.direct_child);assert!(!comparison.same_content);
+        let changes=comparison.diff.unwrap();
+        assert_eq!((changes.removed,changes.added),(1,1));
+        assert!(!comparison.factual_contradiction_assessed);
+        assert!(session.compare(&a,&a).unwrap().same_revision);
+        assert!(session.compare(&b,&a).unwrap().direct_parent);
+        assert!(session.compare(&a,&"0".repeat(64)).is_err());
+    }
+
+    #[test]
+    fn bounded_line_diff_exact_endings_and_counts(){
+        let d=line_diff("a\nb\nc\n","a\nB\nc\nlast").unwrap();
+        assert_eq!((d.removed,d.added),(1,2));
+        assert_eq!(d.changes[0].text,"b\n");
+        assert_eq!(d.changes[1].text,"B\n");
+        assert_eq!(d.changes[2].line,4);
+        assert_eq!(line_diff("a\n","a").unwrap().removed,1);
+        assert_eq!(line_diff("","").unwrap().added,0);
+        assert!(line_diff(&"x\n".repeat(1001),"").is_none());
+        let d=line_diff(&"a\n".repeat(300),&"b\n".repeat(300)).unwrap();
+        assert_eq!(d.changes.len(),200);assert_eq!(d.omitted_changes,400);
+        assert!(line_diff("",&"é".repeat(600)).unwrap().changes[0].truncated);
     }
 }
