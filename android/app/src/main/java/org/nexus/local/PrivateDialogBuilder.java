@@ -6,11 +6,13 @@ import android.view.WindowManager;
 
 /** Apply the privacy flag to dialog windows as well as the owning activity. */
 final class PrivateDialogBuilder extends AlertDialog.Builder {
-    PrivateDialogBuilder(Context context){super(context);}
+    private final Context owner;
+    PrivateDialogBuilder(Context context){super(context);owner=context;}
     @Override public AlertDialog create(){
         AlertDialog dialog=super.create();
         Window window=dialog.getWindow();
         if(window!=null)window.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        if(owner instanceof PrivateActivity)((PrivateActivity)owner).registerPrivateDialog(dialog);
         return dialog;
     }
     @Override public AlertDialog show(){

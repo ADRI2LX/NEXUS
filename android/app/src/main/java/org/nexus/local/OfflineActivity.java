@@ -26,7 +26,7 @@ import android.widget.Toast;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 
-public final class OfflineActivity extends Activity {
+public final class OfflineActivity extends PrivateActivity {
     private DraftStore store;
     // Instance-scoped seam for lifecycle tests; production always uses Keystore.
     PrivateUiState.Codec uiStateCodec=PrivateUiState.DEVICE;
@@ -632,6 +632,17 @@ public final class OfflineActivity extends Activity {
         button(root,tr("Export signed library (up to 1 MiB)","Exporter la bibliothèque signée (1 Mio max.)"),()->new PrivateDialogBuilder(this).setMessage(tr("Unencrypted signed documents. Choose a trusted destination.","Documents signés non chiffrés. Choisissez un emplacement de confiance.")).setNegativeButton(tr("Cancel","Annuler"),null).setPositiveButton(tr("Export","Exporter"),(d,w)->exportSignedBundle("")).show());
         button(root,tr("Application updates","Mises à jour"),this::updateDialog);
         label(root,tr("Library care","Gestion de la bibliothèque"),18,INK,true);
+        button(root,localAuthEnabled()?tr("Disable local authentication","Désactiver le verrouillage local"):tr("Enable device authentication","Activer l’authentification système"),()->{
+            boolean enable=!localAuthEnabled();
+            new PrivateDialogBuilder(this).setTitle(tr("Local interface protection","Protection de l’interface"))
+                .setMessage(enable?tr("Use device authentication when opening NEXUS and returning from the background. Android 11+ supports strong biometrics or device credentials; older devices use device credentials. This does not encrypt additional data.","Authentification à l’ouverture et au retour en arrière-plan. Android 11+ : biométrie forte ou code système ; versions antérieures : code système. Cette protection ne chiffre pas de données supplémentaires."):tr("Disable the optional interface lock?","Désactiver le verrouillage optionnel ?"))
+                .setNegativeButton(tr("Cancel","Annuler"),null)
+                .setPositiveButton(tr("Confirm","Confirmer"),(d,w)->{
+                    if(configureLocalAuth(enable))home();
+                    else Toast.makeText(this,tr("Configure a secure device credential first","Configurez d’abord un code système sécurisé"),Toast.LENGTH_LONG).show();
+                }).show();
+        });
+        if(localAuthEnabled())button(root,tr("Lock now","Verrouiller maintenant"),this::lockLocalNow);
         label(root,store.isEncrypted()?tr("Encrypted draft storage selected","Stockage chiffré sélectionné"):tr("Standard draft storage","Stockage standard"),14,MUTED,true);
         if(!store.isEncrypted())button(root,tr("Encrypt active drafts","Chiffrer les brouillons actifs"),this::migrateActiveDrafts);
         button(root,tr("Back up documents","Sauvegarder les documents"),this::backupPicker);
@@ -728,6 +739,10 @@ public final class OfflineActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==AUTH_REQUEST)return;
+        afterLocalAuthentication(()->handleActivityResult(request,result,data));
+    }
+    private void handleActivityResult(int request,int result,Intent data){
         if(request==AUTHOR_RESTORE){
             if(result==RESULT_OK&&data!=null&&data.getData()!=null){
                 try(java.io.InputStream in=getContentResolver().openInputStream(data.getData())){
@@ -849,6 +864,6 @@ public final class OfflineActivity extends Activity {
         }catch(Exception e){Toast.makeText(this,"Export failed",Toast.LENGTH_LONG).show();}
         finally{pendingExport=null;}
     }
-    @Override public void onBackPressed(){if(editing){leaveEditor();}else super.onBackPressed();}
+    @Override public void onBackPressed(){if(locallyLocked()){super.onBackPressed();}else if(editing){leaveEditor();}else super.onBackPressed();}
     @Override protected void onDestroy(){if(store!=null)store.close();super.onDestroy();}
 }

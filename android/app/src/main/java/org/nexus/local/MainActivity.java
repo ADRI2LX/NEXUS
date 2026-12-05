@@ -24,7 +24,7 @@ import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 
-public final class MainActivity extends Activity {
+public final class MainActivity extends PrivateActivity {
     private WebView browser;
     private TextView status;
     private int BG,TEXT,ACCENT,PANEL,LINE,MUTED;
