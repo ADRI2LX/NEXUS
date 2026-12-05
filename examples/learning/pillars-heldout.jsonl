@@ -1,0 +1,120 @@
+{"text":"Send documents between tablets offline","label":"network"}
+{"text":"Annuler un transfert réseau","label":"network"}
+{"text":"Check remote certificate fingerprints","label":"network"}
+{"text":"Connect two clients without cloud access","label":"network"}
+{"text":"Découvrir un téléphone voisin","label":"network"}
+{"text":"Reprendre une transmission interrompue","label":"network"}
+{"text":"Exchange encrypted files with approved peers","label":"network"}
+{"text":"Pair a laptop with a handset","label":"network"}
+{"text":"Bloquer un appareil du réseau","label":"network"}
+{"text":"Propagate knowledge through a mesh","label":"network"}
+{"text":"Recevoir un accusé de livraison","label":"network"}
+{"text":"Synchroniser les données via le réseau local","label":"network"}
+{"text":"Recover from connection timeout","label":"network"}
+{"text":"Partager une archive par liaison directe","label":"network"}
+{"text":"Verify device enrollment","label":"network"}
+{"text":"Reject an unapproved peer","label":"network"}
+{"text":"Configurer le transport Bluetooth","label":"network"}
+{"text":"Relancer la réplication après déconnexion","label":"network"}
+{"text":"Send missing chunks to another machine","label":"network"}
+{"text":"Établir une session TLS entre appareils","label":"network"}
+{"text":"Trace the origin of a disputed claim","label":"truth"}
+{"text":"Contrôler la fidélité d’une citation","label":"truth"}
+{"text":"Identify an untrusted source author","label":"truth"}
+{"text":"Comparer deux témoignages contradictoires","label":"truth"}
+{"text":"Inspect the evidence behind a statement","label":"truth"}
+{"text":"Vérifier la signature et la provenance","label":"truth"}
+{"text":"Find whether the quoted sentence is present","label":"truth"}
+{"text":"Évaluer la confiance accordée à un auteur","label":"truth"}
+{"text":"Separate verified authorship from factual accuracy","label":"truth"}
+{"text":"Signaler une affirmation non documentée","label":"truth"}
+{"text":"Review declared sources of a conclusion","label":"truth"}
+{"text":"Analyser les preuves d’un fait","label":"truth"}
+{"text":"Check competing claims about an event","label":"truth"}
+{"text":"Remonter aux sources originales","label":"truth"}
+{"text":"Detect a mismatch between citations","label":"truth"}
+{"text":"Établir la traçabilité d’une connaissance","label":"truth"}
+{"text":"Check the provenance of published information","label":"truth"}
+{"text":"Comparer les contextes des affirmations","label":"truth"}
+{"text":"Flag a blocked author in the history","label":"truth"}
+{"text":"Vérifier l’intégrité d’une preuve signée","label":"truth"}
+{"text":"Locate a stored research note","label":"memory"}
+{"text":"Restaurer une bibliothèque après panne","label":"memory"}
+{"text":"Browse archived revisions","label":"memory"}
+{"text":"Organiser les dossiers de connaissances","label":"memory"}
+{"text":"Store the document history securely","label":"memory"}
+{"text":"Récupérer des fichiers sauvegardés","label":"memory"}
+{"text":"Build a searchable document index","label":"memory"}
+{"text":"Explorer les archives locales","label":"memory"}
+{"text":"Recover a lost knowledge collection","label":"memory"}
+{"text":"Conserver les anciennes versions","label":"memory"}
+{"text":"Inspect storage capacity","label":"memory"}
+{"text":"Gérer le catalogue des documents","label":"memory"}
+{"text":"Retrieve a saved attachment","label":"memory"}
+{"text":"Créer un point de récupération","label":"memory"}
+{"text":"Find a previous version in the vault","label":"memory"}
+{"text":"Sauvegarder le graphe documentaire","label":"memory"}
+{"text":"Organize stored notes by topic","label":"memory"}
+{"text":"Restaurer les données chiffrées","label":"memory"}
+{"text":"Maintain persistent memory records","label":"memory"}
+{"text":"Rechercher dans la bibliothèque locale","label":"memory"}
+{"text":"Calculate the roots of an equation","label":"verify"}
+{"text":"Vérifier une opération arithmétique","label":"verify"}
+{"text":"Recompute an experimental result","label":"verify"}
+{"text":"Résoudre une expression algébrique","label":"verify"}
+{"text":"Check a scientific numerical procedure","label":"verify"}
+{"text":"Calculer un écart type","label":"verify"}
+{"text":"Execute a reproducible WASM test","label":"verify"}
+{"text":"Convertir les unités d’une mesure","label":"verify"}
+{"text":"Evaluate a rational expression exactly","label":"verify"}
+{"text":"Calculer la dérivée d’une fonction","label":"verify"}
+{"text":"Check matrix multiplication","label":"verify"}
+{"text":"Résoudre un problème statistique","label":"verify"}
+{"text":"Verify a deterministic computation","label":"verify"}
+{"text":"Calculer les bornes d’incertitude","label":"verify"}
+{"text":"Reproduce a numerical experiment","label":"verify"}
+{"text":"Vérifier le résultat d’une intégrale","label":"verify"}
+{"text":"Compute a system of linear equations","label":"verify"}
+{"text":"Contrôler la formule scientifique","label":"verify"}
+{"text":"Calculate a probability distribution","label":"verify"}
+{"text":"Reproduire un calcul exact","label":"verify"}
+{"text":"Summarize a long document using the local model","label":"intelligence"}
+{"text":"Dialoguer avec une intelligence artificielle","label":"intelligence"}
+{"text":"Ask a language model to explain research","label":"intelligence"}
+{"text":"Générer une synthèse des informations","label":"intelligence"}
+{"text":"Run inference on a portable device","label":"intelligence"}
+{"text":"Traduire une phrase en plusieurs langues","label":"intelligence"}
+{"text":"Answer a question from retrieved context","label":"intelligence"}
+{"text":"Reconnaître les paroles d’un enregistrement","label":"intelligence"}
+{"text":"Use an offline conversational agent","label":"intelligence"}
+{"text":"Produire une réponse en langage naturel","label":"intelligence"}
+{"text":"Analyze visual content with a multimodal model","label":"intelligence"}
+{"text":"Réduire la latence de l’inférence","label":"intelligence"}
+{"text":"Generate a spoken response","label":"intelligence"}
+{"text":"Comprendre un document par l’assistant","label":"intelligence"}
+{"text":"Choose relevant passages for a question","label":"intelligence"}
+{"text":"Interroger le modèle de langage local","label":"intelligence"}
+{"text":"Use speech recognition on a phone","label":"intelligence"}
+{"text":"Résumer des connaissances avec un modèle","label":"intelligence"}
+{"text":"Respond to a multilingual conversation","label":"intelligence"}
+{"text":"Analyser une photographie par l’IA","label":"intelligence"}
+{"text":"Fit a model on labeled training data","label":"learning"}
+{"text":"Contrôler les fuites entre jeux de données","label":"learning"}
+{"text":"Measure held-out classification accuracy","label":"learning"}
+{"text":"Entraîner un réseau neuronal supervisé","label":"learning"}
+{"text":"Reject a candidate with poor recall","label":"learning"}
+{"text":"Évaluer la généralisation du modèle","label":"learning"}
+{"text":"Review model activation thresholds","label":"learning"}
+{"text":"Versionner un candidat entraîné","label":"learning"}
+{"text":"Compare training loss across epochs","label":"learning"}
+{"text":"Séparer les exemples de validation","label":"learning"}
+{"text":"Test class balance in a dataset","label":"learning"}
+{"text":"Refuser une promotion automatique","label":"learning"}
+{"text":"Register a classifier after evaluation","label":"learning"}
+{"text":"Mesurer les performances sur un corpus réservé","label":"learning"}
+{"text":"Detect poisoned labels in training data","label":"learning"}
+{"text":"Approuver un rapport d’évaluation","label":"learning"}
+{"text":"Train a probabilistic classifier","label":"learning"}
+{"text":"Contrôler l’apprentissage incrémental","label":"learning"}
+{"text":"Compare a candidate against the majority baseline","label":"learning"}
+{"text":"Restaurer un modèle précédent","label":"learning"}

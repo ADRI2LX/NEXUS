@@ -1,0 +1,28 @@
+name: NEXUS pillar training
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/pillar-training.yml'
+      - 'examples/learning/pillars-*.jsonl'
+      - 'tools/train_pillars.py'
+permissions:
+  contents: read
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Train CPU candidates and evaluate held-out predictions
+        run: python tools/train_pillars.py --output pilot-results --epochs 60
+      - name: Upload candidate weights, predictions and review
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexus-pillar-pilot
+          path: pilot-results/
+          retention-days: 30

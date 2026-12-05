@@ -1,0 +1,36 @@
+{"text":"Resume a stalled LAN transfer","label":"network"}
+{"text":"Révoquer un pair non fiable","label":"network"}
+{"text":"Discover neighboring devices","label":"network"}
+{"text":"Transférer un fichier par Wi-Fi Direct","label":"network"}
+{"text":"Confirm mutual TLS pairing","label":"network"}
+{"text":"Synchroniser les révisions entre pairs","label":"network"}
+{"text":"Check if a citation is fabricated","label":"truth"}
+{"text":"Analyser les divergences de deux sources","label":"truth"}
+{"text":"Review the credibility of an author","label":"truth"}
+{"text":"Vérifier la provenance des révisions","label":"truth"}
+{"text":"Compare claims within the same context","label":"truth"}
+{"text":"Distinguer une affirmation et sa preuve","label":"truth"}
+{"text":"Restore the previous library snapshot","label":"memory"}
+{"text":"Rechercher un document archivé","label":"memory"}
+{"text":"Organize the local knowledge catalog","label":"memory"}
+{"text":"Créer une sauvegarde de la mémoire","label":"memory"}
+{"text":"Index stored attachments","label":"memory"}
+{"text":"Récupérer une ancienne version","label":"memory"}
+{"text":"Compute an exact fraction","label":"verify"}
+{"text":"Reproduire une expérience numérique","label":"verify"}
+{"text":"Verify an equation result","label":"verify"}
+{"text":"Calculer une matrice inverse","label":"verify"}
+{"text":"Run a bounded computation","label":"verify"}
+{"text":"Contrôler les unités scientifiques","label":"verify"}
+{"text":"Run a local question answering model","label":"intelligence"}
+{"text":"Résumer un rapport avec l’IA","label":"intelligence"}
+{"text":"Transcribe audio using inference","label":"intelligence"}
+{"text":"Poser une question à l’assistant","label":"intelligence"}
+{"text":"Generate a multilingual explanation","label":"intelligence"}
+{"text":"Comprendre une image via un modèle","label":"intelligence"}
+{"text":"Train a neural candidate with labeled examples","label":"learning"}
+{"text":"Comparer les performances des classificateurs","label":"learning"}
+{"text":"Reject overlapping evaluation datasets","label":"learning"}
+{"text":"Évaluer le rappel par classe","label":"learning"}
+{"text":"Approve candidate activation explicitly","label":"learning"}
+{"text":"Préparer un corpus annoté","label":"learning"}

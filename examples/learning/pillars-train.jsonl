@@ -1,0 +1,96 @@
+{"text":"Sync signed files between offline peers","label":"network"}
+{"text":"Appairer deux téléphones par QR code","label":"network"}
+{"text":"Reconnect interrupted device transfers","label":"network"}
+{"text":"Échanger des documents via Bluetooth","label":"network"}
+{"text":"Pin the peer TLS certificate","label":"network"}
+{"text":"Découvrir les appareils sur le réseau local","label":"network"}
+{"text":"Revoke a compromised device identity","label":"network"}
+{"text":"Synchroniser les pièces jointes sans Internet","label":"network"}
+{"text":"Transfer chunks over a direct connection","label":"network"}
+{"text":"Reprendre un envoi après une coupure","label":"network"}
+{"text":"Route packets through a mesh","label":"network"}
+{"text":"Autoriser un nouvel appareil distant","label":"network"}
+{"text":"Check a peer delivery receipt","label":"network"}
+{"text":"Négocier une connexion sécurisée","label":"network"}
+{"text":"Resolve replication conflicts","label":"network"}
+{"text":"Partager la bibliothèque entre ordinateurs","label":"network"}
+{"text":"Verify a quotation against its signed source","label":"truth"}
+{"text":"Comparer les affirmations contradictoires","label":"truth"}
+{"text":"Check author provenance and signatures","label":"truth"}
+{"text":"Évaluer la crédibilité des preuves","label":"truth"}
+{"text":"Find the original citation","label":"truth"}
+{"text":"Distinguer les faits des opinions","label":"truth"}
+{"text":"Inspect the signed revision ancestry","label":"truth"}
+{"text":"Contrôler la politique de confiance","label":"truth"}
+{"text":"Identify conflicting scientific claims","label":"truth"}
+{"text":"Vérifier une citation exacte","label":"truth"}
+{"text":"Trace the origin of a statement","label":"truth"}
+{"text":"Comparer les sources déclarées","label":"truth"}
+{"text":"Review evidence without assuming factual truth","label":"truth"}
+{"text":"Détecter une divergence contextuelle","label":"truth"}
+{"text":"Assess author trust status","label":"truth"}
+{"text":"Identifier une preuve insuffisante","label":"truth"}
+{"text":"Index the local knowledge library","label":"memory"}
+{"text":"Restaurer une sauvegarde chiffrée","label":"memory"}
+{"text":"Search archived document revisions","label":"memory"}
+{"text":"Organiser les connaissances en collections","label":"memory"}
+{"text":"Preserve immutable document history","label":"memory"}
+{"text":"Créer un coffre de stockage","label":"memory"}
+{"text":"Retrieve a previous document version","label":"memory"}
+{"text":"Explorer le graphe des connaissances","label":"memory"}
+{"text":"Recover missing files from backup","label":"memory"}
+{"text":"Classer les archives de recherche","label":"memory"}
+{"text":"Store attachments in a private library","label":"memory"}
+{"text":"Gérer les versions des documents","label":"memory"}
+{"text":"Build a persistent knowledge index","label":"memory"}
+{"text":"Sauvegarder les données locales","label":"memory"}
+{"text":"Browse the document catalog","label":"memory"}
+{"text":"Conserver une copie de récupération","label":"memory"}
+{"text":"Reproduce an arithmetic experiment","label":"verify"}
+{"text":"Résoudre une équation symbolique","label":"verify"}
+{"text":"Check the result of a matrix calculation","label":"verify"}
+{"text":"Calculer une intégrale numérique","label":"verify"}
+{"text":"Run bounded WebAssembly verification","label":"verify"}
+{"text":"Comparer des unités de mesure","label":"verify"}
+{"text":"Validate exact rational arithmetic","label":"verify"}
+{"text":"Reproduire une procédure scientifique","label":"verify"}
+{"text":"Calculate the uncertainty interval","label":"verify"}
+{"text":"Vérifier le résultat d’un calcul","label":"verify"}
+{"text":"Evaluate a numerical formula","label":"verify"}
+{"text":"Résoudre un système linéaire","label":"verify"}
+{"text":"Check a reproducible computation","label":"verify"}
+{"text":"Calculer une moyenne statistique","label":"verify"}
+{"text":"Execute a deterministic scientific procedure","label":"verify"}
+{"text":"Vérifier une égalité algébrique","label":"verify"}
+{"text":"Answer questions with a local language model","label":"intelligence"}
+{"text":"Interroger un assistant conversationnel","label":"intelligence"}
+{"text":"Generate a summary with Ollama","label":"intelligence"}
+{"text":"Comprendre une image par intelligence artificielle","label":"intelligence"}
+{"text":"Run offline LLM inference","label":"intelligence"}
+{"text":"Traduire un texte automatiquement","label":"intelligence"}
+{"text":"Select relevant evidence for a question","label":"intelligence"}
+{"text":"Transcrire une conversation audio","label":"intelligence"}
+{"text":"Use a multimodal assistant","label":"intelligence"}
+{"text":"Générer une réponse documentée","label":"intelligence"}
+{"text":"Optimize local model inference latency","label":"intelligence"}
+{"text":"Synthétiser la voix d’un assistant","label":"intelligence"}
+{"text":"Ask the model to explain a document","label":"intelligence"}
+{"text":"Analyser une image avec un modèle","label":"intelligence"}
+{"text":"Retrieve context for language generation","label":"intelligence"}
+{"text":"Discuter avec un assistant hors ligne","label":"intelligence"}
+{"text":"Train a candidate document classifier","label":"learning"}
+{"text":"Évaluer un modèle sur des données réservées","label":"learning"}
+{"text":"Check training and test leakage","label":"learning"}
+{"text":"Approuver un modèle candidat","label":"learning"}
+{"text":"Compare balanced accuracy and class recall","label":"learning"}
+{"text":"Préparer les données d’entraînement","label":"learning"}
+{"text":"Measure generalization on held-out examples","label":"learning"}
+{"text":"Versionner les poids du modèle","label":"learning"}
+{"text":"Reject a poisoned training dataset","label":"learning"}
+{"text":"Calculer la perte pendant l’apprentissage","label":"learning"}
+{"text":"Fit a neural classifier from scratch","label":"learning"}
+{"text":"Contrôler le taux d’abstention du modèle","label":"learning"}
+{"text":"Register an evaluated candidate","label":"learning"}
+{"text":"Séparer validation et entraînement","label":"learning"}
+{"text":"Review the model promotion policy","label":"learning"}
+{"text":"Restaurer un ancien modèle approuvé","label":"learning"}
