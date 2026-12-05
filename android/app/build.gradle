@@ -9,7 +9,10 @@ android {
         versionCode 51
         versionName '0.51.0'
     }
-    testOptions { unitTests.includeAndroidResources = true }
+    testOptions {
+        unitTests.includeAndroidResources = true
+        unitTests.all { testLogging { events 'failed'; exceptionFormat 'full'; showCauses true; showStackTraces true } }
+    }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17

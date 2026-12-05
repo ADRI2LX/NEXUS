@@ -13,7 +13,6 @@ import android.content.Context;
 import android.graphics.drawable.GradientDrawable;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
-import android.view.WindowInsetsController;
 import android.os.Build;
 import android.util.Log;
 import android.os.Bundle;
@@ -48,8 +47,7 @@ public final class OfflineActivity extends Activity {
         boolean dark=(getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES;
         BG=dark?0xff1b201e:0xfff5f3ed; PANEL=dark?0xff242b27:0xfffffefa; LINE=dark?0xff39423b:0xffdddcd2; INK=dark?0xfff0eee5:0xff252c29; MUTED=dark?0xffaab5a9:0xff626b64; ACCENT=dark?0xffa9ceb2:0xff315d4b; ONACCENT=dark?0xff202b22:0xfffffefa; SOFT=dark?0xff303f34:0xffe5ece2; AI=dark?0xffc5b7e8:0xff64558e;
         getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
-        if(Build.VERSION.SDK_INT>=30&&getWindow().getInsetsController()!=null){int flags=WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;getWindow().getInsetsController().setSystemBarsAppearance(dark?0:flags,flags);}
-        else getWindow().getDecorView().setSystemUiVisibility(dark?0:android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        getWindow().getDecorView().setSystemUiVisibility(dark?0:android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
     }
     private boolean french(){return java.util.Locale.getDefault().getLanguage().equals("fr");}
     private String tr(String en,String fr){return french()?fr:en;}
