@@ -31,7 +31,8 @@ public final class OfflineActivity extends Activity {
     private LinearLayout root,results;
     private EditText query;
     private String pendingExport;
-    private static final int EXPORT=41, IMPORT=42, BACKUP=43, RESTORE=44, CAPSULE=45;
+    private static final int EXPORT=41, IMPORT=42, BACKUP=43, RESTORE=44, CAPSULE=45, BUNDLE_IMPORT=46, BUNDLE_EXPORT=47;
+    private byte[] pendingSignedBundle;
     private int pad;
     private LinearLayout frame;
     private boolean editing;
@@ -163,12 +164,19 @@ public final class OfflineActivity extends Activity {
                 }).show();
         }catch(Exception e){Toast.makeText(this,tr("Invalid or oversized backup","Sauvegarde invalide ou trop volumineuse"),Toast.LENGTH_LONG).show();}
     }
-    private static byte[] boundedCapsule(java.io.InputStream in) throws java.io.IOException {
+    private static byte[] boundedCapsule(java.io.InputStream in) throws java.io.IOException {return boundedBytes(in,524288);}
+    private static byte[] boundedBytes(java.io.InputStream in,int max) throws java.io.IOException {
         if(in==null)throw new java.io.IOException("No input");
         java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream();
         byte[] buffer=new byte[8192];int n;
-        while((n=in.read(buffer))!=-1){if(out.size()+n>524288)throw new java.io.IOException("Capsule too large");out.write(buffer,0,n);}
+        while((n=in.read(buffer))!=-1){if(out.size()+n>max)throw new java.io.IOException("Capsule too large");out.write(buffer,0,n);}
         return out.toByteArray();
+    }
+    private void exportSignedBundle(String id){
+        try{
+            pendingSignedBundle=NativeCompute.library(getFilesDir(),"export-bundle",id,"").getBytes(StandardCharsets.UTF_8);
+            startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"nexus-signed-bundle.json"),BUNDLE_EXPORT);
+        }catch(Exception e){pendingSignedBundle=null;Toast.makeText(this,tr("Export rejected: empty, damaged or over 1 MiB. Export individual documents instead.","Export refusé : vide, altéré ou supérieur à 1 Mio. Exportez les documents individuellement."),Toast.LENGTH_LONG).show();}
     }
     private void showCapsule(org.json.JSONObject doc) throws org.json.JSONException {
         LinearLayout panel=column();
@@ -176,6 +184,8 @@ public final class OfflineActivity extends Activity {
         label(panel,tr("Signature and content verified. Author identity and ancestors not independently verified.","Signature et contenu vérifiés. Identité de l’auteur et ancêtres non vérifiés indépendamment."),14,MUTED,false);
         TextView details=label(panel,tr("Author: ","Auteur : ")+doc.getString("author")+"\n"+doc.getString("id")+"\n\n"+doc.getString("text"),15,INK,false);
         details.setTextIsSelectable(true);
+        String revisionId=doc.getString("id");
+        button(panel,tr("Export this signed document","Exporter ce document signé"),()->exportSignedBundle(revisionId));
         ScrollView scroll=new ScrollView(this);scroll.addView(panel);
         new AlertDialog.Builder(this).setTitle(tr("Signed knowledge","Connaissance signée")).setView(scroll).setPositiveButton(tr("Close","Fermer"),null).show();
     }
@@ -217,7 +227,7 @@ public final class OfflineActivity extends Activity {
     private void updateDialog(){
         LinearLayout panel=column();
         String version;
-        try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){version="0.80.0";}
+        try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){version="0.82.0";}
         final String current=version;
         label(panel,tr("Installed version: ","Version installée : ")+current,16,INK,true);
         label(panel,tr("Verify a signed release manifest with a fingerprint obtained independently. This does not verify or install the APK.","Vérifiez un manifeste signé avec une empreinte obtenue indépendamment. Cela ne vérifie ni n’installe l’APK."),14,MUTED,false);
@@ -317,6 +327,8 @@ public final class OfflineActivity extends Activity {
         button(root,tr("Discover local peer","Découvrir un appareil local"),this::peerDialog);
         button(root,tr("Import signed text","Importer un texte signé"),()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),CAPSULE));
         button(root,tr("Signed knowledge library","Bibliothèque des connaissances signées"),this::openCapsule);
+        button(root,tr("Import signed batch","Importer un lot signé"),()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),BUNDLE_IMPORT));
+        button(root,tr("Export signed library (up to 1 MiB)","Exporter la bibliothèque signée (1 Mio max.)"),()->new AlertDialog.Builder(this).setMessage(tr("Unencrypted signed documents. Choose a trusted destination.","Documents signés non chiffrés. Choisissez un emplacement de confiance.")).setNegativeButton(tr("Cancel","Annuler"),null).setPositiveButton(tr("Export","Exporter"),(d,w)->exportSignedBundle("")).show());
         button(root,tr("Application updates","Mises à jour"),this::updateDialog);
         label(root,tr("Library care","Gestion de la bibliothèque"),18,INK,true);
         button(root,tr("Back up documents","Sauvegarder les documents"),this::backupPicker);
@@ -403,6 +415,29 @@ public final class OfflineActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==BUNDLE_EXPORT){
+            try{
+                if(result==RESULT_OK&&data!=null&&data.getData()!=null&&pendingSignedBundle!=null){
+                    try(OutputStream out=getContentResolver().openOutputStream(data.getData(),"wt")){if(out==null)throw new java.io.IOException("No output");out.write(pendingSignedBundle);}
+                    Toast.makeText(this,tr("Signed batch exported","Lot signé exporté"),Toast.LENGTH_SHORT).show();
+                }
+            }catch(Exception e){Toast.makeText(this,tr("Export failed","Export échoué"),Toast.LENGTH_LONG).show();}
+            finally{pendingSignedBundle=null;}return;
+        }
+        if(request==BUNDLE_IMPORT){
+            if(result==RESULT_OK&&data!=null&&data.getData()!=null){
+                try(java.io.InputStream in=getContentResolver().openInputStream(data.getData())){
+                    byte[] bytes=boundedBytes(in,1048576);
+                    new AlertDialog.Builder(this).setTitle(tr("Import signed batch?","Importer le lot signé ?")).setMessage(tr("Each signature is verified before adding documents. Existing documents are not replaced.","Chaque signature est vérifiée avant l’ajout. Les documents existants ne sont pas remplacés."))
+                    .setNegativeButton(tr("Cancel","Annuler"),null).setPositiveButton(tr("Import","Importer"),(d,w)->{
+                        try{
+                            org.json.JSONObject report=new org.json.JSONObject(NativeCompute.library(getFilesDir(),"import-bundle","",new String(bytes,StandardCharsets.UTF_8)));
+                            new AlertDialog.Builder(this).setMessage(report.getInt("documents")+tr(" verified documents in batch. Missing parents: "," documents vérifiés dans le lot. Parents absents : ")+report.getJSONArray("missing_parents").length()).setPositiveButton("OK",null).show();
+                        }catch(Exception e){Toast.makeText(this,tr("Import rejected or storage error","Import refusé ou erreur de stockage"),Toast.LENGTH_LONG).show();}
+                    }).show();
+                }catch(Exception e){Toast.makeText(this,tr("Invalid batch file","Fichier de lot invalide"),Toast.LENGTH_LONG).show();}
+            }return;
+        }
         if(request==CAPSULE){
             if(result==RESULT_OK&&data!=null&&data.getData()!=null){
                 try(java.io.InputStream in=getContentResolver().openInputStream(data.getData())){

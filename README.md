@@ -334,3 +334,6 @@ Regression coverage: update smoke tests derive the next version from the actual 
 
 ## v0.81: portable signed text batches
 Export selected ordinary signed texts plus all ancestors with `export-text-bundle LIB FILE ID...`; inspect a batch with `inspect-text-bundle FILE`; import a complete ancestry batch into desktop signed history using `import-text-bundle LIB FILE`. Original signatures and object IDs remain unchanged. Shared mobile storage supports validated batch import and export, deduplication and missing-parent reporting. Batch limit 1 MiB / 128 documents, no attachments, no encryption. Invalid content is rejected before writes; disk failures may leave valid partial progress. Mobile accepts incomplete ancestry but reports missing parents; desktop requires complete ancestry in the batch. Not live peer synchronization.
+
+## v0.82: mobile signed batch exchange
+Android SAF and iOS Files import a portable signed text batch with confirmation, and export the entire signed capsule collection when it fits 1 MiB or export one selected document as a batch. Existing documents remain unchanged; no silent overwrite. Mobile batch import reports missing parents within the batch. Android/iOS versions 0.82.0. Exported batches are plaintext, not encrypted backups. This is file-based exchange via OS tools, not a live peer transfer. No automatic update installation.

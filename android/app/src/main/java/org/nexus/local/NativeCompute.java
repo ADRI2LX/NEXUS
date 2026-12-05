@@ -15,9 +15,9 @@ final class NativeCompute {
     static String library(java.io.File root,String action,String id,String capsule) throws org.json.JSONException {
         if(!LOADED)throw new IllegalStateException("Rust kernel unavailable");
         byte[] input=new org.json.JSONObject().put("root",root.getAbsolutePath()).put("action",action).put("id",id).put("capsule",capsule).toString().getBytes(StandardCharsets.UTF_8);
-        if(input.length>2097152)throw new IllegalArgumentException("Library request too large");
+        if(input.length>4194304)throw new IllegalArgumentException("Library request too large");
         byte[] result=libraryNative(input);
-        if(result==null||result.length>2097152)throw new IllegalStateException("Signed library operation rejected");
+        if(result==null||result.length>4194304)throw new IllegalStateException("Signed library operation rejected");
         return new String(result,StandardCharsets.UTF_8);
     }
     private static native byte[] updateNative(byte[] request);

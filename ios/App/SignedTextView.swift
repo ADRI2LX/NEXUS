@@ -11,17 +11,21 @@ struct SignedTextView: View {
     @State private var message = ""
     @State private var query = ""
     @State private var busy = false
+    @State private var exporting = false
+    @State private var backup = BackupDocument()
+    @State private var exportWarning = false
+    @State private var exportId = ""
     private static func request(_ action: String, id: String = "", capsule: String = "") throws -> Data {
         let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true).appendingPathComponent("Nexus", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let data = try JSONSerialization.data(withJSONObject: ["root":root.path,"action":action,"id":id,"capsule":capsule])
-        guard data.count <= 2097152 else { throw DraftError.invalid }
+        guard data.count <= 4194304 else { throw DraftError.invalid }
         let input = Array(data)
-        var output = [UInt8](repeating: 0, count: 2097152)
+        var output = [UInt8](repeating: 0, count: 4194304)
         let count = input.withUnsafeBufferPointer { source in
             output.withUnsafeMutableBufferPointer { dest in nexus_signed_library(source.baseAddress,source.count,dest.baseAddress,dest.count) }
         }
-        guard count > 0, count <= 2097152 else { throw DraftError.invalid }
+        guard count > 0, count <= 4194304 else { throw DraftError.invalid }
         return Data(output.prefix(Int(count)))
     }
     private func load() async {
@@ -36,7 +40,8 @@ struct SignedTextView: View {
     var body: some View {
         Form {
             Section {
-                Button("Importer un texte signé") { importing = true }.disabled(busy)
+                Button("Importer un texte ou un lot signé") { importing = true }.disabled(busy)
+                Button("Exporter la bibliothèque (1 Mio max.)") { exportId = ""; exportWarning = true }.disabled(busy || entries.isEmpty)
                 Text("Bibliothèque locale immuable. Chaque lecture vérifie la signature et le contenu, pas la vérité ni les ancêtres absents.").font(.footnote)
                 Text(message).font(.caption)
                 TextField("Rechercher les titres",text:$query)
@@ -54,6 +59,7 @@ struct SignedTextView: View {
                     Text(document.text).textSelection(.enabled)
                     Text("Auteur : " + document.author).font(.footnote).textSelection(.enabled)
                     Text(document.id).font(.caption).textSelection(.enabled)
+                    Button("Exporter ce document signé") { exportId = document.id; exportWarning = true }.disabled(busy)
                 }
             }
         }.navigationTitle("Connaissances signées")
@@ -62,15 +68,32 @@ struct SignedTextView: View {
             do {
                 let url = try result.get();let access=url.startAccessingSecurityScopedResource()
                 defer { if access { url.stopAccessingSecurityScopedResource() } }
-                pending=try DraftLibrary.read(url,limit:524288);confirm=true
+                pending=try DraftLibrary.read(url,limit:1048576);confirm=true
             } catch { message="Capsule illisible." }
         }
-        .confirmationDialog("Ajouter et vérifier ce document signé ?",isPresented:$confirm) {
+        .confirmationDialog("Exporter des connaissances non chiffrées ?",isPresented:$exportWarning) {
+            Button("Exporter") {
+                do { backup = BackupDocument(data:try Self.request("export-bundle",id:exportId)); exporting=true }
+                catch { message="Export refusé : bibliothèque vide, altérée ou supérieure à 1 Mio. Exportez les documents individuellement." }
+            }
+            Button("Annuler",role:.cancel) {}
+        }
+        .fileExporter(isPresented:$exporting,document:backup,contentType:.json,defaultFilename:"nexus-signed-bundle") { result in
+            if case .failure = result { message="Export impossible." }
+        }
+        .confirmationDialog("Ajouter et vérifier les connaissances signées ?",isPresented:$confirm) {
             Button("Importer sans écraser") {
                 do {
                     if let data=pending,let capsule=String(data:data,encoding:.utf8) {
-                        _=try Self.request("import",capsule:capsule)
-                        Task { await load() }
+                        let parsed = try JSONSerialization.jsonObject(with:data) as? [String:Any]
+                        if parsed?["format"] as? String == "nexus-text-bundle-v1" {
+                            let report = try JSONSerialization.jsonObject(with:Self.request("import-bundle",capsule:capsule)) as? [String:Any]
+                            let missing = (report?["missing_parents"] as? [String])?.count ?? 0
+                            Task { await load(); message += " · Parents absents du lot : \(missing)" }
+                        } else {
+                            _=try Self.request("import",capsule:capsule)
+                            Task { await load() }
+                        }
                     } else { message="Capsule invalide." }
                 } catch { message="Capsule invalide, bibliothèque pleine ou enregistrement impossible." }
                 pending=nil
