@@ -107,6 +107,43 @@ def main(binary):
             assert interrupted.returncode!=0
         assert sorted(p.name for p in (root/"cache"/"objects").iterdir())==[ids[0]]
         assert not list((root/"resumed"/"revisions").iterdir())
+        # One invocation must recover automatically after the same TLS interruption.
+        errors.clear()
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1",0));listener.listen(2);listener.settimeout(12)
+            auto_address=f"127.0.0.1:{listener.getsockname()[1]}"
+            def auto_peer():
+                interrupt()
+                if errors:return
+                try:
+                    raw,_=listener.accept()
+                    with raw:
+                        raw.settimeout(10)
+                        with context.wrap_socket(raw,server_side=True) as peer:
+                            assert exact(peer,8)==b"NEXLIB01";peer.sendall(b"NEXLIB01")
+                            assert exact(peer,8)==b"NEXUS004";send_frame(peer,json.dumps(ids).encode())
+                            assert receive_frame(peer)==ids[1].encode()
+                            send_frame(peer,(root/"library"/"objects"/ids[1]).read_bytes())
+                            assert receive_frame(peer)==b""
+                            revisions=sorted([parent,selected])
+                            assert exact(peer,8)==b"NEXUS004";send_frame(peer,json.dumps(revisions).encode())
+                            for rid in revisions:
+                                assert receive_frame(peer)==rid.encode()
+                                send_frame(peer,(root/"library"/"revisions"/rid).read_bytes())
+                            assert receive_frame(peer)==b""
+                except Exception as e:errors.append(e)
+            worker=threading.Thread(target=auto_peer,daemon=True);worker.start()
+            auto=run("retry-selection-tls","auto-cache","auto-received",auto_address,"localhost","ca.pem","client.pem","client.key","3",check=False)
+            worker.join(timeout=14)
+            assert not worker.is_alive() and not errors,errors
+            assert auto.returncode==0,auto.stderr
+            report=json.loads(auto.stdout.split("\n",1)[1])
+            assert report["attempts"]==2 and report["imported"]==2
+            assert report["objects"]["resumed"]==1 and report["objects"]["downloaded"]==1
+            assert report["revisions"]["downloaded"]==2
+            assert "retry 2/3" in auto.stderr
+            assert run("read-document","auto-received",private,check=False).returncode!=0
+            assert run("read-document","auto-received",selected).returncode==0
         with socket.socket() as sock:
             sock.bind(("127.0.0.1",0));port=sock.getsockname()[1]
         address=f"127.0.0.1:{port}"
@@ -120,6 +157,9 @@ def main(binary):
                     except OSError:time.sleep(0.1)
                 else:raise RuntimeError("Selection server not listening")
                 assert run("pull-selection-tls","received",address,"wrong.invalid","ca.pem","client.pem","client.key",check=False).returncode!=0
+                wrong=run("retry-selection-tls","bad-cache","bad-dest",address,"wrong.invalid","ca.pem","client.pem","client.key","3",check=False)
+                assert wrong.returncode!=0 and "retry " not in wrong.stderr,wrong.stderr
+                assert not list((root/"bad-dest"/"revisions").iterdir())
                 first=run("pull-selection-tls","received",address,"localhost","ca.pem","client.pem","client.key").stdout
                 assert "Imported 2 revisions" in first
                 report=json.loads(first.split("\n",1)[1])
