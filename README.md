@@ -350,3 +350,6 @@ The direct transfer protocol now bounds connection acceptance (120 s) and TLS/se
 
 ## v0.85: profile-backed native sender
 A private sender profile contains an explicit local IPv4 bind, CA PEM, server certificate PEM and server private key PEM. The independently approved receiver certificate pin is supplied separately. The mobile bridge can serve a selected signed document (or explicitly selected entire collection) using the existing one-shot mutual TLS protocol. Desktop command `serve-profile-bundle FILE PROFILE CLIENT_PIN` exercises the same sender path. A completed write is not proof of import on the receiving device. No new protocol or automatic trust. Existing deadlines and 1 MiB limit apply. UI integration follows.
+
+## v0.86: bidirectional native mobile sharing
+Android and iOS can explicitly serve a selected signed document to an independently approved receiver using the existing pinned mutual TLS protocol. Native screen loads a private sender profile, confirms receiver pin and runs the bounded session off the UI thread. No automatic exposure of the library, persistent listener or receiver import acknowledgment. Mobile and desktop versions aligned to 0.86.0, signed update checker retained. Full graph sync and physical trials remain pending.

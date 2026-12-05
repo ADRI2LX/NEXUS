@@ -31,7 +31,8 @@ public final class OfflineActivity extends Activity {
     private LinearLayout root,results;
     private EditText query;
     private String pendingExport;
-    private static final int EXPORT=41, IMPORT=42, BACKUP=43, RESTORE=44, CAPSULE=45, BUNDLE_IMPORT=46, BUNDLE_EXPORT=47, TRANSFER_PROFILE=48;
+    private static final int EXPORT=41, IMPORT=42, BACKUP=43, RESTORE=44, CAPSULE=45, BUNDLE_IMPORT=46, BUNDLE_EXPORT=47, TRANSFER_PROFILE=48, SENDER_PROFILE=49;
+    private String selectedForSend;
     private byte[] pendingSignedBundle;
     private int pad;
     private LinearLayout frame;
@@ -172,6 +173,35 @@ public final class OfflineActivity extends Activity {
         while((n=in.read(buffer))!=-1){if(out.size()+n>max)throw new java.io.IOException("Capsule too large");out.write(buffer,0,n);}
         return out.toByteArray();
     }
+    private void offerSignedDocument(String id,byte[] profileBytes) throws Exception {
+        if(id==null||!id.matches("[0-9a-f]{64}"))throw new IllegalArgumentException("Invalid selection");
+        String profile=StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(profileBytes)).toString();
+        org.json.JSONObject info=new org.json.JSONObject(profile);
+        LinearLayout panel=column();
+        label(panel,tr("Share one signed document","Partager un document signé"),16,INK,true);
+        label(panel,info.getString("bind")+"\n"+id,14,INK,false);
+        label(panel,tr("Private server profile. Independently compare the receiver certificate fingerprint. Keep this screen open; one connection only, waiting up to 120 seconds.","Profil serveur privé. Comparez indépendamment l’empreinte du certificat destinataire. Gardez cet écran ouvert ; une seule connexion, attente de 120 secondes maximum."),14,MUTED,false);
+        EditText pin=field(panel,tr("Receiver certificate fingerprint","Empreinte du certificat destinataire"),"",64);pin.setSingleLine(true);
+        TextView status=label(panel,"",14,INK,false);
+        ScrollView scroll=new ScrollView(this);scroll.addView(panel);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(tr("Direct share","Partage direct")).setView(scroll).setPositiveButton(tr("Share","Partager"),null).setNegativeButton(tr("Close","Fermer"),null).create();
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            String approved=pin.getText().toString().trim();
+            if(!approved.matches("[0-9a-f]{64}")){status.setText(tr("Invalid fingerprint","Empreinte invalide"));return;}
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);dialog.setCancelable(false);
+            status.setText(tr("Preparing share; connect from receiver…","Préparation du partage ; connectez le destinataire…"));
+            new Thread(()->{
+                String result;
+                try{
+                    NativeCompute.library(getFilesDir(),"serve-bundle",id,profile,approved);
+                    result=tr("Document transmitted. Confirm import on receiver.","Document transmis. Confirmez l’importation sur le destinataire.");
+                }catch(Exception e){result=tr("Share ended: timeout, rejected connection or unavailable profile","Partage terminé : délai dépassé, connexion refusée ou profil indisponible");}
+                final String display=result;
+                runOnUiThread(()->{if(!isDestroyed()&&dialog.isShowing()){status.setText(display);dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(true);dialog.setCancelable(true);}});
+            },"nexus-direct-send").start();
+        });
+    }
     private void receiveSignedBatch(byte[] profileBytes) throws Exception {
         String profile=StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(profileBytes)).toString();
         org.json.JSONObject info=new org.json.JSONObject(profile);
@@ -216,6 +246,10 @@ public final class OfflineActivity extends Activity {
         details.setTextIsSelectable(true);
         String revisionId=doc.getString("id");
         button(panel,tr("Export this signed document","Exporter ce document signé"),()->exportSignedBundle(revisionId));
+        button(panel,tr("Share this document directly","Partager ce document directement"),()->{
+            selectedForSend=revisionId;
+            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),SENDER_PROFILE);
+        });
         ScrollView scroll=new ScrollView(this);scroll.addView(panel);
         new AlertDialog.Builder(this).setTitle(tr("Signed knowledge","Connaissance signée")).setView(scroll).setPositiveButton(tr("Close","Fermer"),null).show();
     }
@@ -257,7 +291,7 @@ public final class OfflineActivity extends Activity {
     private void updateDialog(){
         LinearLayout panel=column();
         String version;
-        try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){version="0.84.0";}
+        try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){version="0.86.0";}
         final String current=version;
         label(panel,tr("Installed version: ","Version installée : ")+current,16,INK,true);
         label(panel,tr("Verify a signed release manifest with a fingerprint obtained independently. This does not verify or install the APK.","Vérifiez un manifeste signé avec une empreinte obtenue indépendamment. Cela ne vérifie ni n’installe l’APK."),14,MUTED,false);
@@ -446,6 +480,13 @@ public final class OfflineActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==SENDER_PROFILE){
+            String id=selectedForSend;selectedForSend=null;
+            if(result==RESULT_OK&&data!=null&&data.getData()!=null){
+                try(java.io.InputStream in=getContentResolver().openInputStream(data.getData())){offerSignedDocument(id,boundedBytes(in,65536));}
+                catch(Exception e){Toast.makeText(this,tr("Invalid profile or selection; reopen the document","Profil ou sélection invalide ; rouvrez le document"),Toast.LENGTH_LONG).show();}
+            }return;
+        }
         if(request==TRANSFER_PROFILE){
             if(result==RESULT_OK&&data!=null&&data.getData()!=null){
                 try(java.io.InputStream in=getContentResolver().openInputStream(data.getData())){receiveSignedBatch(boundedBytes(in,65536));}

@@ -15,10 +15,10 @@ struct SignedTextView: View {
     @State private var backup = BackupDocument()
     @State private var exportWarning = false
     @State private var exportId = ""
-    static func request(_ action: String, id: String = "", capsule: String = "") throws -> Data {
+    static func request(_ action: String, id: String = "", capsule: String = "", clientPin: String = "") throws -> Data {
         let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true).appendingPathComponent("Nexus", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let data = try JSONSerialization.data(withJSONObject: ["root":root.path,"action":action,"id":id,"capsule":capsule])
+        let data = try JSONSerialization.data(withJSONObject: ["root":root.path,"action":action,"id":id,"capsule":capsule,"client_pin":clientPin])
         guard data.count <= 4194304 else { throw DraftError.invalid }
         let input = Array(data)
         var output = [UInt8](repeating: 0, count: 4194304)
@@ -60,6 +60,7 @@ struct SignedTextView: View {
                     Text(document.text).textSelection(.enabled)
                     Text("Auteur : " + document.author).font(.footnote).textSelection(.enabled)
                     Text(document.id).font(.caption).textSelection(.enabled)
+                    NavigationLink("Partager directement ce document") { DirectSendView(id:document.id,title:document.title) }.disabled(busy)
                     Button("Exporter ce document signé") { exportId = document.id; exportWarning = true }.disabled(busy)
                 }
             }
