@@ -151,3 +151,20 @@ class VaultTests(unittest.TestCase):
             with self.assertRaises(Locked):
                 store.projects()
         self.assertTrue(store.is_locked)
+
+
+    def test_repeated_locked_checks_do_not_rearm_or_reclose(self):
+        store = self.create()
+        store.close()
+        generation = store._generation
+        self.assertTrue(store.is_locked)
+        self.assertTrue(store.is_locked)
+        self.assertEqual(store._generation, generation)
+        self.assertIsNone(store._deadline)
+
+    def test_invalid_passphrase_rejected_before_read(self):
+        self.create()
+        with patch.object(vault, "load") as load:
+            with self.assertRaises(ValueError):
+                vault.Vault(self.binary, self.path, self.library, b"short")
+            load.assert_not_called()

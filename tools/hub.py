@@ -113,8 +113,14 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
             self.connection.settimeout(2)
             self.close_connection=True
             self.send_error(status)
-        def vault_locked(self):
-            content='<h1>Workspace vault locked</h1><p class="notice">Restart NEXUS from the terminal and enter your passphrase to unlock. Unsaved browser edits are not recovered.</p>'
+        def vault_locked(self, submitted=None):
+            content='<h1>Workspace vault locked</h1><p class="notice">Restart NEXUS from the terminal and enter your passphrase to unlock. The vault has not been opened.</p>'
+            # Reflect only the text supplied in this rejected, CSRF-checked request.
+            # Never read saved content or persist the unsaved text while locked.
+            if submitted is not None:
+                content+='<p class="notice">Your edit was not saved. Copy your submitted text before closing this page. It has not been written to the vault.</p>'
+                content+='<label>Submitted title<input readonly value="'+workspace.esc(submitted.get("title",""))+'"></label>'
+                content+='<label>Submitted text<textarea readonly rows="20">'+workspace.esc(submitted.get("body",""))+'</textarea></label>'
             self.html_response(423,workspace.page("Vault locked","/ide",content,version,publishing_enabled=signing_key is not None,ide_enabled=True),"/ide")
         def ide_post(self):
             if ide is None:self.reject_post(404);return
@@ -148,7 +154,7 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
                     location="/ide/edit?id="+key
                 else:raise ValueError("unknown action")
             except ide_store.Locked:
-                self.vault_locked();return
+                self.vault_locked(fields if fields.get("action")=="save" else None);return
             except ide_store.Conflict as e:
                 if fields.get("action")=="save":
                     content='<h1>Edit conflict</h1><div class="notice">'+workspace.esc(str(e))+' Copy your submitted text before reopening.</div><p>'+workspace.esc(fields["title"])+'</p><pre>'+workspace.esc(fields["body"])+'</pre><p><a href="'+workspace.url("/ide/edit",id=fields["id"])+'">Reopen current document</a></p>'
@@ -349,7 +355,7 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
                     self.send_error(404)
                     return
                 if route in ("/ide","/ide/edit","/ide/history") and workspace_store is not None and hasattr(ide,"close"):
-                    content=ide_view.form(csrf,"lock-vault",'<button>Lock private workspace</button>')+content
+                    content=ide_view.form(csrf,"lock-vault",'<p class="muted">Save edits before locking. Unsaved text in other tabs is not saved automatically.</p><button>Lock private workspace</button>')+content
                 body=workspace.page(title,route,content,version,publishing_enabled=signing_key is not None,ide_enabled=ide is not None)
             except ide_store.Locked:
                 self.vault_locked();return

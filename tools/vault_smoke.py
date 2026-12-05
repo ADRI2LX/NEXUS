@@ -2,6 +2,14 @@
 import sys
 from pathlib import Path
 import tempfile
+import re
+import threading
+import urllib.request
+import urllib.error
+from urllib.parse import urlencode
+from http.server import HTTPServer
+from assistant import NoRedirect
+import hub
 
 from ide_store import Store
 from workspace_vault import Vault, rekey_copy
@@ -13,6 +21,55 @@ def rejected(call):
     except ValueError:
         return
     raise AssertionError("invalid vault accepted")
+
+
+def http_lock(binary, library, store, key, marker):
+    """Actual HTTP routes, real Rust vault, no browser or crypto mocks."""
+    with HTTPServer(("127.0.0.1", 0), hub.make_handler(binary, library, workspace_store=store)) as server:
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        origin = f"http://127.0.0.1:{server.server_port}"
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+        def request(path, fields=None, site=None):
+            req = urllib.request.Request(origin + path,
+                data=urlencode(fields).encode() if fields is not None else None,
+                headers={"Origin": site or origin} if fields is not None else {})
+            try:
+                with opener.open(req, timeout=60) as response:
+                    return response.status, response.read().decode("utf-8"), response.headers
+            except urllib.error.HTTPError as error:
+                with error:
+                    return error.code, error.read().decode("utf-8"), error.headers
+        try:
+            location = "/ide/edit?id=" + key
+            status, body, headers = request(location)
+            assert status == 200 and marker in body and "Lock private workspace" in body
+            assert headers["Cache-Control"] == "no-store"
+            token = re.search(r'name="csrf" value="([0-9a-f]{64})"', body).group(1)
+            fields = {"csrf": token, "action": "lock-vault"}
+            assert request("/ide", fields, "https://evil.invalid")[0] == 403
+            assert request("/ide", dict(fields, csrf="wrong"))[0] == 403
+            assert not store.is_locked
+            before = store.path.read_bytes()
+            assert request("/ide", fields)[0] == 303
+            assert store.is_locked
+            for path in ("/ide", location, "/ide/history?id=" + key + "&previous=1"):
+                status, body, headers = request(path)
+                assert status == 423 and marker not in body
+                assert headers["Cache-Control"] == "no-store"
+            submitted = "unsaved <script>fixture</script>"
+            status, body, headers = request("/ide", {
+                "csrf": token, "action": "save", "project": "a"*32, "id": key,
+                "version": "2", "title": "Unsaved title", "body": submitted})
+            assert status == 423 and "not saved" in body and "Unsaved title" in body
+            assert "unsaved &lt;script&gt;fixture&lt;/script&gt;" in body
+            assert "<script>fixture</script>" not in body and marker not in body
+            assert headers["Cache-Control"] == "no-store"
+            assert store.path.read_bytes() == before
+        finally:
+            server.shutdown()
+            worker.join(timeout=5)
+            store.close()
 
 
 def run(binary):
@@ -44,8 +101,9 @@ def run(binary):
         assert encrypted.read_bytes() == data
         rejected(lambda: Vault(binary, rotated, library, password))
         assert Vault(binary, rotated, library, new).read(key)["body"] == marker + "-updated"
+        http_lock(binary, library, Vault(binary, rotated, library, new, idle_seconds=300), key, marker)
         assert set(p.name for p in root.iterdir()) == {"original.db", "private.nxv", "damaged.nxv", "rotated.nxv"}
-    print("Real Rust vault smoke passed: migration, edit, history, wrong password, tampering, rekey")
+    print("Real Rust vault smoke passed: migration, edit, history, wrong password, tampering, rekey, HTTP lock and rejected save")
 
 
 if __name__ == "__main__":

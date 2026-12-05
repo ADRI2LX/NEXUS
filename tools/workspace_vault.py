@@ -120,6 +120,8 @@ class Vault(Store):
         self.scope = str(Path(library).resolve())
         if idle_seconds is not None and not 1 <= idle_seconds <= 3600:
             raise ValueError("invalid vault idle timeout")
+        if not isinstance(password, (bytes, bytearray)) or not 12 <= len(password) <= 1024:
+            raise ValueError("invalid vault passphrase")
         self._password = bytearray(password)
         self._mutex = threading.RLock()
         self._idle_seconds = idle_seconds
@@ -159,6 +161,7 @@ class Vault(Store):
             if self._timer is not None:
                 self._timer.cancel()
                 self._timer = None
+            self._deadline = None
             for i in range(len(self._password)):
                 self._password[i] = 0
             self._password.clear()
