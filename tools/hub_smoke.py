@@ -45,6 +45,10 @@ def main(binary):
                 assert status==200 and "Result matches" in body
                 status,body,_=request("/verification?expr=2%203%20%2B&expected=6")
                 assert status==200 and "Result differs" in body
+                status,body,_=request("/verification?science=fraction%201%203%201%206%20%2B")
+                assert status==200 and "Exact result" in body and "<pre>1/2</pre>" in body
+                status,body,_=request("/verification?science=fraction%201%200%201%206%20%2B")
+                assert status==200 and "Invalid scientific expression" in body
                 status,body,_=request("/integrity")
                 assert status==200 and "No issues detected" in body
                 status,body,_=request("/network")

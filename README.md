@@ -391,3 +391,5 @@ Shared supervised text classification trains an ephemeral smoothed Naive Bayes c
 
 ## v0.98: native learning evaluation and V1 scope ledger
 Android/iOS explicitly select a JSON learning plan and display training/test counts, accuracy, balanced accuracy, baseline, minimum gates and optional candidate suggestion. No model activation or automatic upload. Mobile versions aligned with desktop at 0.98.0. See docs/v1-roadmap.md for the 17 workstreams and release blockers. This version number is not a completion percentage or V1 release certification.
+
+Web/desktop scientific laboratory now exposes the exact shared calculator. Bounded rejected POST body draining preserves access controls while reducing premature TCP resets, especially on Windows. No rejected request is parsed or executed; the drain is capped at 64 KiB and one second. Regression coverage checks both exact scientific results and invalid expressions.

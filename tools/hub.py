@@ -15,6 +15,7 @@ import classifier
 import api
 import publishing
 import secrets
+import time
 import ide_store
 import ide_view
 from resources import resource
@@ -92,13 +93,32 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
             self.send_header("X-Content-Type-Options","nosniff")
             self.end_headers()
             self.wfile.write(data)
+        def reject_post(self,status):
+            # For a small ordinary request, discard the unread body before closing
+            # so the client can reliably receive the rejection (not a TCP reset).
+            # Never parse or execute rejected content; cap both bytes and time.
+            try:
+                length=int(self.headers.get("Content-Length","0"))
+                if 0<length<=65536 and not self.headers.get("Transfer-Encoding"):
+                    end=time.monotonic()+1
+                    while length:
+                        remaining=end-time.monotonic()
+                        if remaining<=0:break
+                        self.connection.settimeout(remaining)
+                        chunk=self.rfile.read1(min(length,8192))
+                        if not chunk:break
+                        length-=len(chunk)
+            except (OSError,ValueError):pass
+            self.connection.settimeout(2)
+            self.close_connection=True
+            self.send_error(status)
         def ide_post(self):
-            if ide is None:self.send_error(404);return
+            if ide is None:self.reject_post(404);return
             host=self.headers.get("Host")
             if host not in {f"127.0.0.1:{self.server.server_port}",f"localhost:{self.server.server_port}"} or self.headers.get("Origin")!="http://"+host or self.headers.get("Sec-Fetch-Site")=="cross-site":
-                self.send_error(403);return
+                self.reject_post(403);return
             if self.headers.get_content_type()!="application/x-www-form-urlencoded" or self.headers.get("Transfer-Encoding"):
-                self.send_error(415);return
+                self.reject_post(415);return
             fields={}
             try:
                 length=int(self.headers.get("Content-Length","0"))
@@ -131,9 +151,9 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
         def update_post(self):
             host=self.headers.get("Host")
             if host not in {f"127.0.0.1:{self.server.server_port}",f"localhost:{self.server.server_port}"} or self.headers.get("Origin")!="http://"+host or self.headers.get("Sec-Fetch-Site")=="cross-site":
-                self.send_error(403);return
+                self.reject_post(403);return
             if self.headers.get_content_type()!="application/x-www-form-urlencoded" or self.headers.get("Transfer-Encoding"):
-                self.send_error(415);return
+                self.reject_post(415);return
             try:
                 length=int(self.headers.get("Content-Length","0"))
                 if not 0<length<=65536:raise ValueError("size")
@@ -158,13 +178,13 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
             allowed_hosts={f"127.0.0.1:{self.server.server_port}",f"localhost:{self.server.server_port}"}
             host=self.headers.get("Host")
             if self.path!="/compose" or signing_key is None:
-                self.send_error(404)
+                self.reject_post(404)
                 return
             if host not in allowed_hosts or self.headers.get("Origin")!="http://"+host or self.headers.get("Sec-Fetch-Site")=="cross-site":
-                self.send_error(403)
+                self.reject_post(403)
                 return
             if self.headers.get_content_type()!="application/x-www-form-urlencoded" or self.headers.get("Transfer-Encoding"):
-                self.send_error(415)
+                self.reject_post(415)
                 return
             try:
                 length=int(self.headers.get("Content-Length","0"))
@@ -236,7 +256,15 @@ def make_handler(binary, library, model=None, model_registry=None, embedding_ind
                             if len(expr)>4096 or len(expected)>24:raise ValueError("limit")
                             result=report("verify-arithmetic",expr,expected)
                         except (ValueError,subprocess.SubprocessError):error="Invalid expression or expected integer."
-                    content=workspace.verification(fields,result,error)
+                    scientific=params.get("science",[""])[0]
+                    science_result=None
+                    science_error=None
+                    if scientific:
+                        try:
+                            if len(scientific)>4096:raise ValueError("limit")
+                            science_result=subprocess.run([str(binary),"scientific",scientific],check=True,capture_output=True,encoding="utf-8",timeout=10).stdout.strip()
+                        except (ValueError,OSError,subprocess.SubprocessError):science_error="Invalid scientific expression or overflow."
+                    content=workspace.verification(fields,result,error,scientific,science_result,science_error)
                     title="Verification"
                 elif route=="/integrity":
                     content=workspace.integrity(report("audit",str(library)))

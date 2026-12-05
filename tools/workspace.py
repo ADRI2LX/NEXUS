@@ -51,11 +51,14 @@ def assistant_view(q,result,model=None,embedding_model=None):
         check=result["citation_check"]
         body+='<div class="panel"><h3>Citation ID check</h3><p>'+esc(len(check["known"]))+' known · '+esc(len(check["unknown"]))+' unknown IDs. '+("No full revision ID cited." if check["missing"] else "")+'</p><small>Matching IDs do not verify factual claims.</small></div>'
     return body
-def verification(fields,report,error):
+def verification(fields,report,error,scientific='',science_result=None,science_error=None):
     body='<h1>Verification laboratory</h1><p class="muted">Bounded integer calculations using the Rust engine.</p><div class="panel"><form class="fields" action="/verification"><label>Reverse Polish expression<input name="expr" maxlength="4096" value="'+esc(fields.get("expr","2 3 + 4 *"))+'"></label><label>Expected integer<input name="expected" maxlength="24" value="'+esc(fields.get("expected","20"))+'"></label><div><button>Verify result</button></div></form></div>'
     if error:body+='<div class="notice">'+esc(error)+'</div>'
     if report is not None:body+='<div class="panel"><h2>'+("Result matches" if report["matches"] else "Result differs")+'</h2><p>Actual: '+esc(report["actual"])+' · Expected: '+esc(report["expected"])+'</p></div>'
-    return body
+    body+='<div class="panel"><h2>Exact scientific calculations</h2><p>Fractions, linear equations, GCD/LCM, statistics and polynomial evaluation. No silent rounding.</p><form class="fields" action="/verification"><label>Scientific expression<input name="science" maxlength="4096" value="'+esc(scientific or "fraction 1 3 1 6 +")+'"></label><button>Calculate locally</button></form><pre>fraction 1 3 1 6 +\nlinear 3 2\ngcd 12 18\nlcm 12 18\nstats 1 4 2 3\npoly 2 3 4 5</pre>'
+    if science_error:body+='<div class="notice">'+esc(science_error)+'</div>'
+    if science_result is not None:body+='<h3>Exact result</h3><pre>'+esc(science_result)+'</pre>'
+    return body+'</div>'
 def integrity(report):
     return '<h1>Library integrity</h1><div class="grid">'+stat("Objects",report["objects"],"Stored blobs")+stat("Revisions",report["revisions"],"Signed history")+stat("Issues",len(report["issues"]),"Detected by audit")+stat("Unreferenced",report["orphan_objects"],"Informational only")+'</div><div class="panel"><h2>'+("Issues detected" if report["issues"] else "No issues detected by this audit")+'</h2><ul>'+''.join('<li>'+esc(x)+'</li>' for x in report["issues"][:100])+'</ul><p>Not a security certification. Never delete unreferenced objects automatically.</p></div>'
 def network(peers=None):
