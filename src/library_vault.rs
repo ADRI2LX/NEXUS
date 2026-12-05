@@ -17,7 +17,7 @@ pub struct Report{
 }
 type Entries<'a>=BTreeMap<&'a str,&'a [u8]>;
 struct Snapshot<'a>{objects:Entries<'a>,revisions:Entries<'a>}
-#[derive(Deserialize)]
+#[derive(Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest{format:String,length:u64,digest:String,chunks:Vec<String>}
 
@@ -358,18 +358,171 @@ pub fn publish(path:&Path,password:&[u8],key:&ed25519_dalek::SigningKey,request:
     candidate[8..12].copy_from_slice(&(count as u32).to_be_bytes());
     if add_object{append_record(&mut candidate,0,&object_id,request.text.as_bytes())?;}
     append_record(&mut candidate,1,&revision_id,&revision)?;
-    let report=validate(&parse(&candidate)?,candidate.len())?;
-    let ciphertext=backup::seal(&candidate,password)?;
-    if backup::open(&ciphertext,password)?.as_slice()!=candidate.as_slice(){
+    let report=commit_candidate(&path,&original,&candidate,password)?;
+    Ok(PublicationReport{revision_id,object_id,author_fingerprint,changed:true,library:report})
+}
+
+/// All in-place writers share the same lock, full validation, and
+/// authenticated atomic publication path.
+fn commit_candidate(path:&Path,original:&[u8],candidate:&[u8],password:&[u8])->io::Result<Report>{
+    let report=validate(&parse(candidate)?,candidate.len())?;
+    let ciphertext=backup::seal(candidate,password)?;
+    if backup::open(&ciphertext,password)?.as_slice()!=candidate{
         return Err(invalid("candidate authentication verification failed"));
     }
-    let mut tmp=tempfile::NamedTempFile::new_in(parent(&path))?;
+    let mut tmp=tempfile::NamedTempFile::new_in(parent(path))?;
     tmp.write_all(&ciphertext)?;tmp.as_file().sync_all()?;
-    // Detect changes by other cooperating tools or an external replacement
-    // before publishing. This is not an OS-wide compare-and-swap guarantee.
-    if read_envelope(&path)?!=original{return Err(invalid("vault changed; retry from current version"));}
-    tmp.persist(&path).map_err(|e|e.error)?;
-    Ok(PublicationReport{revision_id,object_id,author_fingerprint,changed:true,library:report})
+    if read_envelope(path)?.as_slice()!=original{return Err(invalid("vault changed; retry from current version"));}
+    tmp.persist(path).map_err(|e|e.error)?;
+    Ok(report)
+}
+fn existing_path(path:&Path)->io::Result<PathBuf>{
+    if !fs::symlink_metadata(path)?.is_file(){return Err(invalid("vault must be a regular file"));}
+    Ok(fs::canonicalize(parent(path))?.join(path.file_name().ok_or_else(||invalid("invalid vault filename"))?))
+}
+
+/// Union of immutable records, with byte-for-byte equality for duplicates.
+/// Compute exact space before copying sensitive payloads into a new allocation.
+fn union_payload(base:&[u8],current:&Snapshot<'_>,incoming:&Snapshot<'_>)->io::Result<(Zeroizing<Vec<u8>>,usize,usize)>{
+    let mut additions=Vec::new();
+    let mut total=base.len();let mut counts=[0usize;2];
+    for (kind,(existing,new)) in [(&current.objects,&incoming.objects),(&current.revisions,&incoming.revisions)].into_iter().enumerate(){
+        for (&id,&data) in new{
+            if let Some(&old)=existing.get(id){
+                if old!=data{return Err(invalid("conflicting content ID"));}
+                continue;
+            }
+            total=total.checked_add(69+data.len()).ok_or_else(||invalid("snapshot size overflow"))?;
+            if total>backup::MAX_BYTES{return Err(invalid("merged snapshot exceeds size limit"));}
+            counts[kind]+=1;
+            additions.push((kind as u8,id,data));
+        }
+    }
+    let count=current.objects.len()+current.revisions.len()+additions.len();
+    if count>MAX_ENTRIES{return Err(invalid("merged snapshot exceeds entry limit"));}
+    let mut candidate=Zeroizing::new(Vec::with_capacity(total));
+    candidate.extend_from_slice(base);
+    candidate[8..12].copy_from_slice(&(count as u32).to_be_bytes());
+    for (kind,id,data) in additions{append_record(&mut candidate,kind,id,data)?;}
+    Ok((candidate,counts[0],counts[1]))
+}
+
+#[derive(Debug,Serialize)]
+pub struct MergeReport{
+    pub added_objects:usize,pub added_revisions:usize,pub changed:bool,pub library:Report,
+}
+/// Explicit local merge. No network exposure; both snapshots authenticate
+/// independently, and the incoming vault is not modified.
+pub fn merge(destination:&Path,destination_password:&[u8],source:&Path,source_password:&[u8])->io::Result<MergeReport>{
+    let destination=existing_path(destination)?;
+    let source=existing_path(source)?;
+    if destination==source{return Err(invalid("source and destination must be distinct"));}
+    let _lock=WriterLock::acquire(&destination)?;
+    let original=read_envelope(&destination)?;
+    let base=backup::open(&original,destination_password)?;
+    let current=parse(&base)?;
+    let old_report=validate(&current,base.len())?;
+    let incoming_bytes=backup::open(&read_envelope(&source)?,source_password)?;
+    let incoming=parse(&incoming_bytes)?;
+    validate(&incoming,incoming_bytes.len())?;
+    let (candidate,added_objects,added_revisions)=union_payload(&base,&current,&incoming)?;
+    let changed=added_objects!=0||added_revisions!=0;
+    let library=if changed{commit_candidate(&destination,&original,&candidate,destination_password)?}else{old_report};
+    Ok(MergeReport{added_objects,added_revisions,changed,library})
+}
+
+/// Attachment chunks and manifest are created in memory in the existing
+/// nexus-chunks-v1 format. All data enters the vault in one transaction.
+pub fn publish_attachment(path:&Path,password:&[u8],key:&ed25519_dalek::SigningKey,title:&str,parents:Vec<String>,data:&[u8])->io::Result<PublicationReport>{
+    if data.len()>32*1024*1024{return Err(invalid("attachment exceeds 32 MiB limit"));}
+    Publication{title:title.into(),text:"attachment".into(),parents:parents.clone(),sources:vec![]}.validate()?;
+    let path=existing_path(path)?;
+    let _lock=WriterLock::acquire(&path)?;
+    let original=read_envelope(&path)?;
+    let plain=backup::open(&original,password)?;
+    let snapshot=parse(&plain)?;
+    let previous=validate(&snapshot,plain.len())?;
+    for id in &parents{
+        if !snapshot.revisions.contains_key(id.as_str()){return Err(invalid("missing attachment parent"));}
+    }
+    let chunks:Vec<String>=data.chunks(crate::chunks::CHUNK_BYTES).map(|chunk|blake3::hash(chunk).to_hex().to_string()).collect();
+    let manifest=Manifest{format:"nexus-chunks-v1".into(),length:data.len() as u64,digest:blake3::hash(data).to_hex().to_string(),chunks};
+    let manifest_bytes=Zeroizing::new(serde_json::to_vec(&manifest).map_err(io::Error::other)?);
+    let object_id=blake3::hash(&manifest_bytes).to_hex().to_string();
+    let signed=SignedRevision::sign(crate::knowledge::Revision{title:title.into(),object:object_id.clone(),parents,sources:vec![crate::attachments::MARKER.into()]},key);
+    let revision_id=signed.id();let author_fingerprint=crate::identity::fingerprint(&signed.author);
+    if snapshot.revisions.contains_key(revision_id.as_str()){
+        return Ok(PublicationReport{revision_id,object_id,author_fingerprint,changed:false,library:previous});
+    }
+    let revision=Zeroizing::new(serde_json::to_vec(&signed).map_err(io::Error::other)?);
+    let mut additions=Snapshot{objects:BTreeMap::new(),revisions:BTreeMap::new()};
+    for (id,chunk) in manifest.chunks.iter().zip(data.chunks(crate::chunks::CHUNK_BYTES)){
+        if let Some(old)=additions.objects.insert(id.as_str(),chunk){
+            if old!=chunk{return Err(invalid("attachment chunk collision"));}
+        }
+    }
+    if let Some(old)=additions.objects.insert(object_id.as_str(),manifest_bytes.as_slice()){
+        if old!=manifest_bytes.as_slice(){return Err(invalid("attachment manifest collision"));}
+    }
+    additions.revisions.insert(revision_id.as_str(),revision.as_slice());
+    let (candidate,_,_)=union_payload(&plain,&snapshot,&additions)?;
+    let library=commit_candidate(&path,&original,&candidate,password)?;
+    Ok(PublicationReport{revision_id,object_id,author_fingerprint,changed:true,library})
+}
+
+/// Explicit plaintext export of one validated attachment. No overwrite.
+pub fn extract_attachment(path:&Path,password:&[u8],id:&str,output:&Path)->io::Result<u64>{
+    if !valid_id(id){return Err(invalid("invalid revision ID"));}
+    let target=new_path(output)?;
+    let session=ReadSession::open(path,password)?;
+    let snapshot=parse(&session.payload)?;
+    let r:SignedRevision=serde_json::from_slice(snapshot.revisions.get(id).ok_or_else(||invalid("revision not found"))?).map_err(io::Error::other)?;
+    if !crate::attachments::is_attachment(&r.revision){return Err(invalid("not an attachment revision"));}
+    let m:Manifest=serde_json::from_slice(snapshot.objects.get(r.revision.object.as_str()).ok_or_else(||invalid("missing manifest"))?).map_err(io::Error::other)?;
+    let mut file=tempfile::NamedTempFile::new_in(parent(&target))?;
+    for chunk in m.chunks{
+        file.write_all(snapshot.objects.get(chunk.as_str()).ok_or_else(||invalid("missing chunk"))?)?;
+    }
+    file.as_file().sync_all()?;
+    file.persist_noclobber(&target).map_err(|e|e.error)?;
+    Ok(m.length)
+}
+
+/// Password rotation creates an independently authenticated copy; never
+/// replace the original or any existing output.
+pub fn rekey_copy(path:&Path,password:&[u8],output:&Path,new_password:&[u8])->io::Result<Report>{
+    let target=new_path(output)?;
+    let session=ReadSession::open(path,password)?;
+    let ciphertext=backup::seal(&session.payload,new_password)?;
+    if backup::open(&ciphertext,new_password)?.as_slice()!=session.payload.as_slice(){
+        return Err(invalid("rotated vault verification failed"));
+    }
+    let mut file=tempfile::NamedTempFile::new_in(parent(&target))?;
+    file.write_all(&ciphertext)?;file.as_file().sync_all()?;
+    file.persist_noclobber(&target).map_err(|e|e.error)?;
+    Ok(session.report)
+}
+
+pub fn attachment_interactive(path:&Path,key_path:&Path,input:&Path,title:&str,parents:Vec<String>)->io::Result<PublicationReport>{
+    if !fs::symlink_metadata(input)?.is_file(){return Err(invalid("attachment must be a regular file"));}
+    let mut data=Zeroizing::new(Vec::new());
+    fs::File::open(input)?.take(32*1024*1024+1).read_to_end(&mut *data)?;
+    if data.len()>32*1024*1024{return Err(invalid("attachment exceeds 32 MiB limit"));}
+    let password=Zeroizing::new(rpassword::prompt_password("Library vault passphrase: ")?);
+    let key=crate::keyvault::load_interactive(key_path)?;
+    publish_attachment(path,password.as_bytes(),&key,title,parents,&data)
+}
+pub fn merge_interactive(destination:&Path,source:&Path)->io::Result<MergeReport>{
+    let first=Zeroizing::new(rpassword::prompt_password("Destination vault passphrase: ")?);
+    let second=Zeroizing::new(rpassword::prompt_password("Source vault passphrase: ")?);
+    merge(destination,first.as_bytes(),source,second.as_bytes())
+}
+pub fn rekey_interactive(path:&Path,output:&Path)->io::Result<Report>{
+    let old=Zeroizing::new(rpassword::prompt_password("Current vault passphrase: ")?);
+    let new=Zeroizing::new(rpassword::prompt_password("New vault passphrase: ")?);
+    let confirm=Zeroizing::new(rpassword::prompt_password("Confirm new passphrase: ")?);
+    if *new!=*confirm{return Err(invalid("passphrases differ"));}
+    rekey_copy(path,old.as_bytes(),output,new.as_bytes())
 }
 
 pub fn publish_interactive(path:&Path,key_path:&Path,input:&Path)->io::Result<PublicationReport>{
@@ -561,5 +714,66 @@ mod tests{
         request.parents.clear();request.text="x".repeat(128*1024+1);
         assert!(request.validate().is_err());
         assert!(serde_json::from_str::<Publication>(r#"{"title":"A","text":"B","unknown":true}"#).is_err());
+    }
+
+    #[test]
+    fn encrypted_attachment_merge_and_password_rotation(){
+        let t=tempfile::tempdir().unwrap();
+        let a=t.path().join("a");let b=t.path().join("b");
+        let h=library(&a);let other=library(&b);
+        let key=SigningKey::from_bytes(&[45;32]);
+        let first=publish(&h,&key,"first branch",vec![]);
+        let second=publish(&other,&key,"second branch",vec![]);
+        let av=t.path().join("a.nxl");let bv=t.path().join("b.nxl");
+        let pass2=b"second fixture password 123";
+        create(&a,&av,PASS).unwrap();create(&b,&bv,pass2).unwrap();
+        let original_b=fs::read(&bv).unwrap();
+        let data=vec![123;crate::chunks::CHUNK_BYTES+3];
+        let published=publish_attachment(&av,PASS,&key,"Private evidence",vec![first.clone()],&data).unwrap();
+        assert!(published.changed);
+        assert_eq!(published.library.attachment_revisions,1);
+        let after_attachment=fs::read(&av).unwrap();
+        let repeated=publish_attachment(&av,PASS,&key,"Private evidence",vec![first.clone()],&data).unwrap();
+        assert!(!repeated.changed);assert_eq!(fs::read(&av).unwrap(),after_attachment);
+        let output=t.path().join("attachment");
+        assert_eq!(extract_attachment(&av,PASS,&published.revision_id,&output).unwrap(),data.len() as u64);
+        assert_eq!(fs::read(&output).unwrap(),data);
+        assert!(extract_attachment(&av,PASS,&published.revision_id,&output).is_err());
+        assert!(extract_attachment(&av,PASS,&first,&t.path().join("not-attachment")).is_err());
+        assert!(merge(&av,PASS,&bv,b"wrong source password").is_err());
+        assert_eq!(fs::read(&av).unwrap(),after_attachment);
+        {
+            let _lock=WriterLock::acquire(&av).unwrap();
+            assert!(merge(&av,PASS,&bv,pass2).is_err());
+        }
+        let merged=merge(&av,PASS,&bv,pass2).unwrap();
+        assert!(merged.changed);assert_eq!(merged.added_revisions,1);
+        assert_eq!(merged.library.revisions,3);
+        let after_merge=fs::read(&av).unwrap();
+        assert!(!merge(&av,PASS,&bv,pass2).unwrap().changed);
+        assert_eq!(fs::read(&av).unwrap(),after_merge);
+        assert_eq!(fs::read(&bv).unwrap(),original_b);
+        assert!(merge(&av,PASS,&av,PASS).is_err());
+        let rotated=t.path().join("rotated.nxl");
+        let fresh=b"rotated fixture password 123";
+        assert_eq!(rekey_copy(&av,PASS,&rotated,fresh).unwrap(),merged.library);
+        assert!(verify(&rotated,PASS).is_err());
+        let session=ReadSession::open(&rotated,fresh).unwrap();
+        assert_eq!(session.read(&first).unwrap().text.as_deref(),Some("first branch"));
+        assert_eq!(session.read(&second).unwrap().text.as_deref(),Some("second branch"));
+        assert_eq!(session.read(&published.revision_id).unwrap().bytes,data.len() as u64);
+        assert!(rekey_copy(&av,PASS,&rotated,fresh).is_err());
+        assert_eq!(fs::read(&av).unwrap(),after_merge);
+        assert!(!t.path().join("a.nxl.writer-lock").exists());
+    }
+    #[test]
+    fn union_rejects_conflict_and_oversized_records(){
+        let mut base=MAGIC.to_vec();base.extend(1u32.to_be_bytes());
+        let data=b"same";let id=blake3::hash(data).to_hex().to_string();
+        append_record(&mut base,0,&id,data).unwrap();
+        let current=parse(&base).unwrap();
+        let incoming=Snapshot{objects:BTreeMap::from([(id.as_str(),b"other".as_slice())]),revisions:BTreeMap::new()};
+        assert!(union_payload(&base,&current,&incoming).is_err());
+        assert!(append_record(&mut Vec::new(),1,&id,&vec![0;MAX_REVISION+1]).is_err());
     }
 }
