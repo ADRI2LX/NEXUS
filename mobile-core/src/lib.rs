@@ -44,11 +44,11 @@ fn library_json(input:&[u8])->Option<Vec<u8>>{
         "list"=>serde_json::to_value(store.list().ok()?).ok()?,
         "read"=>serde_json::to_value(store.read(r["id"].as_str()?).ok()?).ok()?,
         "import"=>serde_json::json!({"id":store.import(r["capsule"].as_str()?.as_bytes()).ok()?}),
-        "serve-bundle"=>{
+        "serve-bundle"|"serve-branch"=>{
             let p=nexus_knowledge::transfer::SenderProfile::parse(r["capsule"].as_str()?.as_bytes()).ok()?;
             let selection=r["id"].as_str()?;
             let pin=r["client_pin"].as_str()?;
-            let data=store.export_bundle(if selection.is_empty(){None}else{Some(selection)}).ok()?;
+            let data=if r["action"]=="serve-branch"{store.export_branch(selection).ok()?}else{store.export_bundle(if selection.is_empty(){None}else{Some(selection)}).ok()?};
             let count=nexus_knowledge::bundle::Bundle::parse(&data).ok()?.capsules.len();
             let confirmed=nexus_knowledge::transfer::serve_profile_report(&p,&data,pin).ok()?;
             serde_json::json!({"documents":count,"sent":true,"receiver_save_reported":confirmed})

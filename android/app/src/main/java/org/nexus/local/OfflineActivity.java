@@ -34,6 +34,7 @@ public final class OfflineActivity extends Activity {
     private static final int EXPORT=41, IMPORT=42, BACKUP=43, RESTORE=44, CAPSULE=45, BUNDLE_IMPORT=46, BUNDLE_EXPORT=47, TRANSFER_PROFILE=48, SENDER_PROFILE=49, ENCRYPTED_RESTORE=50, UPDATE_PACKAGE=51, LEARNING_PLAN=52, AUTHOR_RESTORE=53;
     private String pendingUpdateManifest,pendingUpdateSigner,pendingUpdateVersion;
     private String selectedForSend;
+    private boolean selectedBranchForSend;
     private byte[] pendingSignedBundle;
     private int pad;
     private LinearLayout frame;
@@ -174,12 +175,13 @@ public final class OfflineActivity extends Activity {
         while((n=in.read(buffer))!=-1){if(out.size()+n>max)throw new java.io.IOException("Capsule too large");out.write(buffer,0,n);}
         return out.toByteArray();
     }
-    private void offerSignedDocument(String id,byte[] profileBytes) throws Exception {
+    private void offerSignedDocument(String id,byte[] profileBytes,boolean branch) throws Exception {
         if(id==null||!id.matches("[0-9a-f]{64}"))throw new IllegalArgumentException("Invalid selection");
         String profile=StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(profileBytes)).toString();
         org.json.JSONObject info=new org.json.JSONObject(profile);
         LinearLayout panel=column();
-        label(panel,tr("Share one signed document","Partager un document signé"),16,INK,true);
+        label(panel,branch?tr("Share complete signed branch","Partager la branche signée complète"):tr("Share one signed document","Partager un document signé"),16,INK,true);
+        if(branch)label(panel,tr("Includes this revision and all its verified ancestors. Review their content before approving. Missing ancestors or a batch over 1 MiB will be rejected.","Inclut cette révision et tous ses ancêtres vérifiés. Examinez leur contenu avant autorisation. Ancêtres absents ou lot supérieur à 1 Mio : refus."),14,MUTED,false);
         label(panel,info.getString("bind")+"\n"+id,14,INK,false);
         label(panel,tr("Private server profile. Independently compare the receiver certificate fingerprint. Keep this screen open; one connection only, waiting up to 120 seconds.","Profil serveur privé. Comparez indépendamment l’empreinte du certificat destinataire. Gardez cet écran ouvert ; une seule connexion, attente de 120 secondes maximum."),14,MUTED,false);
         EditText pin=field(panel,tr("Receiver certificate fingerprint","Empreinte du certificat destinataire"),"",64);pin.setSingleLine(true);
@@ -195,7 +197,7 @@ public final class OfflineActivity extends Activity {
             new Thread(()->{
                 String result;
                 try{
-                    org.json.JSONObject receipt=new org.json.JSONObject(NativeCompute.library(getFilesDir(),"serve-bundle",id,profile,approved));
+                    org.json.JSONObject receipt=new org.json.JSONObject(NativeCompute.library(getFilesDir(),branch?"serve-branch":"serve-bundle",id,profile,approved));
                     result=receipt.getBoolean("receiver_save_reported")?tr("Receiver reports verified save.","Le destinataire confirme une sauvegarde vérifiée."):tr("Document transmitted; save not confirmed.","Document transmis ; sauvegarde non confirmée.");
                 }catch(Exception e){result=tr("Share ended: timeout, rejected connection or unavailable profile","Partage terminé : délai dépassé, connexion refusée ou profil indisponible");}
                 final String display=result;
@@ -287,7 +289,11 @@ public final class OfflineActivity extends Activity {
         button(panel,tr("Export this signed document","Exporter ce document signé"),()->exportSignedBundle(revisionId));
         button(panel,tr("Export complete branch","Exporter la branche complète"),()->new AlertDialog.Builder(this).setMessage(tr("Exports this document and all its verified ancestors, unencrypted. Review their content before sharing. Missing ancestors or a batch over 1 MiB will be rejected.","Exporte ce document et tous ses ancêtres vérifiés, sans chiffrement. Vérifiez leur contenu avant partage. Ancêtres absents ou lot supérieur à 1 Mio : refus.")).setNegativeButton(tr("Cancel","Annuler"),null).setPositiveButton(tr("Export","Exporter"),(d,w)->exportSignedBundle(revisionId,true)).show());
         button(panel,tr("Share this document directly","Partager ce document directement"),()->{
-            selectedForSend=revisionId;
+            selectedForSend=revisionId;selectedBranchForSend=false;
+            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),SENDER_PROFILE);
+        });
+        button(panel,tr("Share complete branch directly","Partager directement la branche complète"),()->{
+            selectedForSend=revisionId;selectedBranchForSend=true;
             startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),SENDER_PROFILE);
         });
         ScrollView scroll=new ScrollView(this);scroll.addView(panel);
@@ -698,9 +704,9 @@ public final class OfflineActivity extends Activity {
             }return;
         }
         if(request==SENDER_PROFILE){
-            String id=selectedForSend;selectedForSend=null;
+            String id=selectedForSend;boolean branch=selectedBranchForSend;selectedForSend=null;selectedBranchForSend=false;
             if(result==RESULT_OK&&data!=null&&data.getData()!=null){
-                try(java.io.InputStream in=getContentResolver().openInputStream(data.getData())){offerSignedDocument(id,boundedBytes(in,65536));}
+                try(java.io.InputStream in=getContentResolver().openInputStream(data.getData())){offerSignedDocument(id,boundedBytes(in,65536),branch);}
                 catch(Exception e){Toast.makeText(this,tr("Invalid profile or selection; reopen the document","Profil ou sélection invalide ; rouvrez le document"),Toast.LENGTH_LONG).show();}
             }return;
         }

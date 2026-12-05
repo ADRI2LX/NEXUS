@@ -76,6 +76,7 @@ struct SignedTextView: View {
                         catch { message="Vérification de l’historique échouée." }
                     }.disabled(busy)
                     NavigationLink("Partager directement ce document") { DirectSendView(id:document.id,title:document.title) }.disabled(busy)
+                    NavigationLink("Partager directement la branche complète") { DirectSendView(id:document.id,title:document.title,branch:true) }.disabled(busy)
                     Button("Exporter ce document signé") { exportId = document.id; exportBranch = false; exportWarning = true }.disabled(busy)
                     Button("Exporter la branche complète") { exportId = document.id; exportBranch = true; exportWarning = true }.disabled(busy)
                 }
