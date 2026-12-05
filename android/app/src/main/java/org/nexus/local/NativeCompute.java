@@ -10,6 +10,22 @@ final class NativeCompute {
     }
     private static native long[] evaluateNative(byte[] expression);
     private static native byte[] discoverNative(byte[] target);
+    private static native byte[] inspectNative(byte[] capsule);
+    private static native byte[] updateNative(byte[] request);
+    static org.json.JSONObject inspect(byte[] capsule) throws org.json.JSONException {
+        if(!LOADED||capsule.length==0||capsule.length>524288)throw new IllegalArgumentException("Invalid capsule");
+        byte[] result=inspectNative(capsule);
+        if(result==null||result.length>524288)throw new IllegalArgumentException("Invalid signature or content");
+        return new org.json.JSONObject(new String(result,StandardCharsets.UTF_8));
+    }
+    static org.json.JSONObject checkUpdate(String manifest,String signer,String current) throws org.json.JSONException {
+        if(!LOADED)throw new IllegalStateException("Rust kernel unavailable");
+        byte[] input=new org.json.JSONObject().put("manifest",manifest).put("signer",signer).put("current",current).put("platform","android").toString().getBytes(StandardCharsets.UTF_8);
+        if(input.length>32768)throw new IllegalArgumentException("Manifest too large");
+        byte[] result=updateNative(input);
+        if(result==null)throw new IllegalArgumentException("Invalid manifest");
+        return new org.json.JSONObject(new String(result,StandardCharsets.UTF_8));
+    }
     static org.json.JSONArray discover(String target) throws org.json.JSONException {
         if(!LOADED)throw new IllegalStateException("Rust kernel unavailable");
         byte[] bytes=target.getBytes(StandardCharsets.UTF_8);

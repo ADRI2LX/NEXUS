@@ -31,7 +31,7 @@ public final class OfflineActivity extends Activity {
     private LinearLayout root,results;
     private EditText query;
     private String pendingExport;
-    private static final int EXPORT=41, IMPORT=42, BACKUP=43, RESTORE=44;
+    private static final int EXPORT=41, IMPORT=42, BACKUP=43, RESTORE=44, CAPSULE=45;
     private int pad;
     private LinearLayout frame;
     private boolean editing;
@@ -163,6 +163,51 @@ public final class OfflineActivity extends Activity {
                 }).show();
         }catch(Exception e){Toast.makeText(this,tr("Invalid or oversized backup","Sauvegarde invalide ou trop volumineuse"),Toast.LENGTH_LONG).show();}
     }
+    private android.util.AtomicFile capsuleFile(){return new android.util.AtomicFile(new java.io.File(getFilesDir(),"signed-text.json"));}
+    private static byte[] boundedCapsule(java.io.InputStream in) throws java.io.IOException {
+        if(in==null)throw new java.io.IOException("No input");
+        java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream();
+        byte[] buffer=new byte[8192];int n;
+        while((n=in.read(buffer))!=-1){if(out.size()+n>524288)throw new java.io.IOException("Capsule too large");out.write(buffer,0,n);}
+        return out.toByteArray();
+    }
+    private void showCapsule(org.json.JSONObject doc) throws org.json.JSONException {
+        LinearLayout panel=column();
+        label(panel,doc.getString("title"),20,INK,true);
+        label(panel,tr("Signature and content verified. Author identity and ancestors not independently verified.","Signature et contenu vérifiés. Identité de l’auteur et ancêtres non vérifiés indépendamment."),14,MUTED,false);
+        TextView details=label(panel,tr("Author: ","Auteur : ")+doc.getString("author")+"\n"+doc.getString("id")+"\n\n"+doc.getString("text"),15,INK,false);
+        details.setTextIsSelectable(true);
+        ScrollView scroll=new ScrollView(this);scroll.addView(panel);
+        new AlertDialog.Builder(this).setTitle(tr("Signed knowledge","Connaissance signée")).setView(scroll).setPositiveButton(tr("Close","Fermer"),null).show();
+    }
+    private void openCapsule(){
+        try(java.io.InputStream in=capsuleFile().openRead()){showCapsule(NativeCompute.inspect(boundedCapsule(in)));}
+        catch(Exception e){Toast.makeText(this,tr("No valid saved signed document","Aucun document signé valide enregistré"),Toast.LENGTH_LONG).show();}
+    }
+    private void updateDialog(){
+        LinearLayout panel=column();
+        String version;
+        try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){version="0.78.0";}
+        final String current=version;
+        label(panel,tr("Installed version: ","Version installée : ")+current,16,INK,true);
+        label(panel,tr("Verify a signed release manifest with a fingerprint obtained independently. This does not verify or install the APK.","Vérifiez un manifeste signé avec une empreinte obtenue indépendamment. Cela ne vérifie ni n’installe l’APK."),14,MUTED,false);
+        EditText signer=field(panel,tr("Trusted signer fingerprint","Empreinte du signataire de confiance"),"",64);signer.setSingleLine(true);
+        EditText manifest=field(panel,tr("Signed release JSON","Manifeste JSON signé"),"",16384);
+        TextView result=label(panel,"",14,INK,false);result.setTextIsSelectable(true);
+        button(panel,tr("Verify update","Vérifier la mise à jour"),()->{
+            try{
+                org.json.JSONObject checked=NativeCompute.checkUpdate(manifest.getText().toString(),signer.getText().toString().trim(),current);
+                String status=checked.getString("status");
+                result.setText((status.equals("update_available")?tr("New signed metadata","Nouvelle version signée"):status.equals("current")?tr("Current version","Version actuelle"):tr("Older version rejected","Ancienne version refusée"))+"\n"+checked.getString("version")+" · "+checked.getString("artifact")+"\nBLAKE3: "+checked.getString("blake3")+"\n"+tr("Package not verified; manual installation only.","Fichier non vérifié ; installation manuelle uniquement."));
+            }catch(Exception e){result.setText(tr("Invalid or untrusted manifest","Manifeste invalide ou non approuvé"));}
+        });
+        button(panel,tr("Official releases (Internet)","Versions officielles (Internet)"),()->{
+            try{startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/ADRI2LX/NEXUS/releases")));}
+            catch(Exception e){Toast.makeText(this,tr("Browser unavailable","Navigateur indisponible"),Toast.LENGTH_SHORT).show();}
+        });
+        ScrollView scroll=new ScrollView(this);scroll.addView(panel);
+        new AlertDialog.Builder(this).setTitle(tr("Application updates","Mises à jour")).setView(scroll).setPositiveButton(tr("Close","Fermer"),null).show();
+    }
     private void peerDialog(){
         LinearLayout panel=column();
         label(panel,tr("Enter a known local IPv4 address and UDP port. Discovery does not approve an unknown device.","Saisissez une adresse IPv4 locale connue et le port UDP. La découverte ne donne aucune autorisation."),14,MUTED,false);
@@ -240,6 +285,9 @@ public final class OfflineActivity extends Activity {
         label(root,tr("Offline tools","Outils hors ligne"),18,INK,true);
         button(root,tr("Arithmetic laboratory","Laboratoire arithmétique"),this::computeDialog);
         button(root,tr("Discover local peer","Découvrir un appareil local"),this::peerDialog);
+        button(root,tr("Import signed text","Importer un texte signé"),()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),CAPSULE));
+        button(root,tr("Read saved signed text","Lire le texte signé enregistré"),this::openCapsule);
+        button(root,tr("Application updates","Mises à jour"),this::updateDialog);
         label(root,tr("Library care","Gestion de la bibliothèque"),18,INK,true);
         button(root,tr("Back up documents","Sauvegarder les documents"),this::backupPicker);
         button(root,tr("Restore a backup","Restaurer une sauvegarde"),()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),RESTORE));
@@ -325,6 +373,19 @@ public final class OfflineActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==CAPSULE){
+            if(result==RESULT_OK&&data!=null&&data.getData()!=null){
+                try(java.io.InputStream in=getContentResolver().openInputStream(data.getData())){
+                    byte[] bytes=boundedCapsule(in);org.json.JSONObject doc=NativeCompute.inspect(bytes);
+                    new AlertDialog.Builder(this).setTitle(tr("Save verified signed text?","Enregistrer le texte signé vérifié ?")).setMessage(tr("Replaces the previously saved signed capsule. Drafts are unchanged.","Remplace la capsule signée précédente. Les brouillons restent inchangés."))
+                    .setNegativeButton(tr("Cancel","Annuler"),null).setPositiveButton(tr("Save","Enregistrer"),(d,w)->{
+                        android.util.AtomicFile f=capsuleFile();java.io.FileOutputStream out=null;
+                        try{out=f.startWrite();out.write(bytes);f.finishWrite(out);out=null;showCapsule(doc);}
+                        catch(Exception e){if(out!=null)f.failWrite(out);Toast.makeText(this,tr("Save failed","Enregistrement échoué"),Toast.LENGTH_LONG).show();}
+                    }).show();
+                }catch(Exception e){Toast.makeText(this,tr("Invalid signed capsule","Capsule signée invalide"),Toast.LENGTH_LONG).show();}
+            }return;
+        }
         if(request==BACKUP||request==RESTORE){if(result==RESULT_OK){if(request==BACKUP)backupResult(data);else restoreResult(data);}return;}
         if(request==IMPORT){
             if(result==RESULT_OK&&data!=null&&data.getData()!=null){

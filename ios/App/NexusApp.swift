@@ -60,12 +60,12 @@ struct LibraryScreen: View {
                         }
                     } else { Button("Réessayer", action: load) }
                 }
-                Section("Outils hors ligne") { NavigationLink("Laboratoire arithmétique") { ComputeView() }; NavigationLink("Appareils NEXUS") { PeerView() } }
+                Section("Outils hors ligne") { NavigationLink("Laboratoire arithmétique") { ComputeView() }; NavigationLink("Appareils NEXUS") { PeerView() }; NavigationLink("Connaissance signée") { SignedTextView() }; NavigationLink("Mises à jour") { UpdateView() } }
                 Section("Bibliothèque") {
                     Toggle("Tri alphabétique", isOn: $alphabetical)
                     Button("Sauvegarder en JSON") { exportWarning = true }.disabled(library == nil)
                     Button("Restaurer une sauvegarde") { importing = true }.disabled(library == nil)
-                    Text("Format de brouillons compatible avec NEXUS Android. Le moteur signé et l’IA ne sont pas intégrés à ce client.").font(.footnote).foregroundStyle(.secondary)
+                    Text("Format de brouillons compatible avec NEXUS Android. La lecture d’une capsule signée est disponible séparément ; la synchronisation complète et l’IA restent à intégrer.").font(.footnote).foregroundStyle(.secondary)
                 }
             }
             .navigationTitle("Nexus")

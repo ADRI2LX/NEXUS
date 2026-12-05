@@ -318,3 +318,6 @@ The original signed revision format is shared by desktop and embedded Rust. `exp
 
 ## v0.77: signed application update foundation
 A dedicated release signature domain binds platform, version, artifact name, size and BLAKE3 hash. CLI signs manifests, checks trusted signer and numeric version, and verifies package bytes before manual installation. Mobile ABI checks the same signed metadata offline. No official signing key, automatic download or installation, or signed production release is configured. See docs/updates.md.
+
+## v0.78: mobile signed text and update screens
+Android and iOS import and verify a portable signed text capsule using the original Rust signature format, with explicit confirmation before replacing one local saved capsule. The saved capsule is reverified on reading; ordinary drafts are unchanged. This is one saved capsule, not full signed library synchronization. Mobile Settings/Tools update screens verify pasted release metadata with an independently supplied signer fingerprint and show the installed version and official GitHub Releases link. No package installation or metadata-only trust in downloaded binaries. Mobile versions aligned to 0.78.0; debug APK and simulator only until production signing is provisioned.
