@@ -1,0 +1,37 @@
+name: NEXUS exact reasoning and GPU preflight
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'tools/exact_reasoning.py'
+      - 'tools/evaluate_exact_reasoning.py'
+      - 'tools/train_large_llm.py'
+      - 'tools/test_large_llm.py'
+      - 'tools/llm_science.py'
+      - 'requirements-llm-qlora.txt'
+      - '.github/workflows/llm-large-preflight.yml'
+      - 'examples/llm/*.jsonl'
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Validate syntax and CPU-only contracts
+        run: |
+          python -m compileall -q tools/exact_reasoning.py tools/evaluate_exact_reasoning.py tools/train_large_llm.py
+          python -m unittest discover -s tools -p 'test_large_llm.py'
+      - name: Measure exact router separately from model
+        run: python tools/evaluate_exact_reasoning.py --output exact-report.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nexus-phase10-exact-router
+          path: exact-report.json
+          if-no-files-found: error
+          retention-days: 30

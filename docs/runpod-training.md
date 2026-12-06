@@ -21,3 +21,21 @@ python -u tools/train_llm.py --phase9 --device cuda --epochs 1 \
 5. Read report.json and its quality gate; retain recovery snapshots and adapter hashes. Back up the final results before stopping or deleting the Pod. Closing the browser is not stopping the rental; check persistent storage charges.
 
 For 32B, choose a separately pinned, suitably licensed base; do not transplant SmolLM3 adapter weights into it. Before rental, implement and test 4-bit QLoRA, batch/gradient accumulation, bounded context, checkpoint restoration including optimizer/RNG state, resource preflight, independent evaluation, and explicit cost limits. The present 3B script does not implement these 32B capabilities. GPU execution remains unverified.
+
+## Phase 10 — single-GPU QLoRA pilot
+
+The separate tools/train_large_llm.py supports Qwen3-8B, Qwen3-14B and Qwen3-32B with a required immutable Hugging Face commit revision, NF4 double quantization, BF16 compute, LoRA rank 16, masked prompt labels, gradient accumulation and Trainer checkpoints. Use a CUDA PyTorch >=2.6 compatible with the GPU and requirements-llm-qlora.txt; this stack has not yet been exercised on a real GPU. Do not replace CUDA torch with the CPU wheel. The script defaults to offline data/config planning; it downloads no model and starts no training unless --execute is supplied. The revision must be obtained from the official model repository and independently checked before running. Example shell (set REVISION to the verified 40-character SHA, and use the actual hourly rate from your console):
+
+```bash
+export HF_HOME=/workspace/hf-cache
+python -m pip install -r requirements-llm-qlora.txt
+python tools/train_large_llm.py --model 32b --revision "$REVISION" \
+  --train examples/llm/phase7-train.jsonl \
+  --validation examples/llm/phase7-validation.jsonl \
+  --output /workspace/nexus-32b-pilot \
+  --context 512 --steps 100 --accumulation 4 --save-steps 20 \
+  --minutes 60 --hourly-rate "$ACTUAL_HOURLY_RATE" --budget "$BUDGET"
+
+```
+
+Review the plan; add --execute only when ready to spend on the already-rented Pod. The example 272-row corpus is a smoke pilot, not a sufficient 32B training dataset. Use a larger rights-reviewed corpus and separate independent evaluation before any promotion. The stated time/budget checks are planning and cooperative stop checks only; downloads, evaluations, storage, and delayed stop can exceed the plan. They cannot stop RunPod billing. Stop or terminate the Pod yourself. Checkpoints include Trainer state, but exact resume is not implemented or validated yet. No multi-GPU support yet. Do not reuse adapters across architectures.
