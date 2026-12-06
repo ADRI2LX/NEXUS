@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from large_checkpoint import seal,validate,select,REQUIRED
+from large_checkpoint import seal,validate,select,REQUIRED,write_session_report
 from train_large_llm import parser,plan,run
 
 ROOT=Path(__file__).resolve().parent.parent
@@ -38,3 +38,18 @@ class CheckpointTests(unittest.TestCase):
             p=Path(d)/"checkpoint-20";p.mkdir()
             (p/"trainer_state.json").write_text('{"global_step":20}')
             with self.assertRaises(ValueError):seal(p,{}, {})
+
+    def test_partial_report_preserves_resume(self):
+        with TemporaryDirectory() as d:
+            a,config,p,versions=self.fixture(Path(d))
+            report={"optimizer_steps":20,"steps":100,"training_complete":False}
+            partial=write_session_report(a.output,report)
+            self.assertTrue(partial.name.startswith("partial-report-20-"))
+            self.assertFalse((a.output/"report.json").exists())
+            a.resume_step=20;a.trust_local_checkpoint=True
+            run(a)
+            complete=write_session_report(a.output,{"optimizer_steps":100,"steps":100,"training_complete":True})
+            self.assertEqual(complete.name,"report.json")
+            self.assertTrue(partial.exists())
+            with self.assertRaises(ValueError):run(a)
+            with self.assertRaises(ValueError):write_session_report(a.output,{"optimizer_steps":20,"steps":100,"training_complete":True})

@@ -77,3 +77,26 @@ def select(out,plan,step,versions=None):
     target=root/f"checkpoint-{step}"
     validate(target,plan,versions)
     return target
+
+
+def write_session_report(out,report):
+    import os
+    import tempfile
+    import time
+    out=Path(out)
+    step=report["optimizer_steps"]
+    target=report["steps"]
+    if type(step) is not int or type(target) is not int or not 0<=step<=target or report["training_complete"] is not (step==target):
+        raise ValueError("inconsistent training completion")
+    name="report.json" if step==target else f"partial-report-{step}-{time.time_ns()}.json"
+    path=out/name
+    if path.exists():raise FileExistsError(path)
+    fd,tmp=tempfile.mkstemp(prefix=".report-",dir=out)
+    try:
+        with os.fdopen(fd,"w",encoding="utf-8") as f:
+            json.dump(report,f,indent=2,allow_nan=False)
+            f.flush();os.fsync(f.fileno())
+        Path(tmp).replace(path)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+    return path

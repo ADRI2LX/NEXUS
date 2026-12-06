@@ -108,7 +108,11 @@ def run(a):
     # Validation loss is not an independent capability score; avoid extra GPU time on deadline.
     evaluation=trainer.evaluate() if time.monotonic()<deadline else None
     report={**config,"optimizer_steps":trainer.state.global_step,"elapsed_seconds":round(time.monotonic()-started,3),"validation":evaluation,"adapter_sha256":{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in (out/"adapter").iterdir() if p.is_file()},"independent_evaluation_complete":False,"resumed_from_step":a.resume_step,"versions":versions,"limitations":"Single GPU pilot; checkpoint integrity tests passed only on CPU fixtures. Actual optimizer/RNG restoration and GPU determinism unverified. Time limit is cooperative, not a billing shutoff. No production approval."}
-    (out/"report.json").write_text(json.dumps(report,indent=2,allow_nan=False))
+    report["training_complete"]=trainer.state.global_step==a.steps
+    report["stop_reason"]="planned_steps_reached" if report["training_complete"] else "interrupted_or_time_limit"
+    # Preserve every partial session report; only a completed run blocks resume.
+    path=large_checkpoint.write_session_report(out,report)
+    print(f"Saved {'completed' if report['training_complete'] else 'partial'} report: {path}",flush=True)
 
 def parser():
     p=argparse.ArgumentParser(description=__doc__)
