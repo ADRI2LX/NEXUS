@@ -1,0 +1,39 @@
+name: NEXUS public corpus
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'tools/import_public_corpus.py'
+      - 'tools/evaluate_public_corpus.py'
+      - 'tools/test_public_corpus.py'
+      - 'requirements-public-corpus.txt'
+      - '.github/workflows/public-corpus.yml'
+permissions:
+  contents: read
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Validate public data contracts
+        run: |
+          python -m compileall -q tools/import_public_corpus.py tools/evaluate_public_corpus.py
+          python -m unittest discover -s tools -p 'test_public_corpus.py'
+      - name: Install pinned Parquet reader
+        run: python -m pip install -r requirements-public-corpus.txt
+      - name: Generate synthetic base
+        run: python tools/build_large_corpus.py --output synthetic-corpus
+      - name: Import pinned public datasets
+        run: python -u tools/import_public_corpus.py --synthetic synthetic-corpus --output public-corpus
+      - name: Publish corpus with source attribution and split manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexus-phase13-public-corpus
+          path: public-corpus/
+          if-no-files-found: error
+          retention-days: 30
