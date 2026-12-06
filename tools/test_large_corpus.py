@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
-from build_large_corpus import build,numeric,evidence
+from build_large_corpus import build,numeric,evidence,evidence_counts
 from train_large_llm import read_dataset
 import assistant
 import workspace
@@ -17,7 +17,7 @@ class CurriculumTests(unittest.TestCase):
             b=build(ROOT/"examples/llm",root/"b")
             self.assertEqual(a,b)
             seen=set()
-            for split,count in (("train",2672),("validation",246),("heldout",360)):
+            for split,count in (("train",12272),("validation",1206),("heldout",1800)):
                 rows,keys,digest=read_dataset(root/"a"/f"{split}.jsonl")
                 self.assertEqual(len(rows),count)
                 self.assertFalse(seen&keys)
@@ -32,6 +32,20 @@ class CurriculumTests(unittest.TestCase):
             label=json.loads(row["answer"])
             self.assertEqual(label["status"],status)
             self.assertEqual(len(label["sources"]),n)
+    def test_expanded_families(self):
+        expected={"fraction_add":"219/2","mean":"140","energy":"622","work":"622","area":"311","interest":"933/50"}
+        # a=311, b=2, c=107
+        expected["fraction_add"]="1147/6"
+        for family,value in expected.items():
+            for lang in ("fr","en"):
+                self.assertEqual(json.loads(numeric(family,100,0,lang)["answer"])["result"],value)
+        for lang in ("fr","en"):
+            for status in ("answered","insufficient","conflict"):
+                row=evidence_counts("verify","heldout",2020,2,lang,status)
+                label=json.loads(row["answer"])
+                self.assertEqual(label["status"],status)
+                self.assertEqual(label["answer"],"6067" if status=="answered" else None)
+                self.assertEqual(len(label["sources"]),{"answered":1,"insufficient":0,"conflict":2}[status])
     def test_exact_assistant_no_io(self):
         with patch.object(assistant,"retrieve") as retrieve,patch.object(assistant,"generate") as generate:
             result=assistant.answer("unused","unused","Résous 3x + 5 = 12 pour x.","local")

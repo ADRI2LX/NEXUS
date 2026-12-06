@@ -8,6 +8,8 @@ on:
       - 'tools/evaluate_exact_reasoning.py'
       - 'tools/train_large_llm.py'
       - 'tools/test_large_llm.py'
+      - 'tools/large_checkpoint.py'
+      - 'tools/test_large_checkpoint.py'
       - 'tools/build_large_corpus.py'
       - 'tools/test_large_corpus.py'
       - 'tools/assistant.py'
@@ -32,6 +34,7 @@ jobs:
           python -m compileall -q tools/exact_reasoning.py tools/evaluate_exact_reasoning.py tools/train_large_llm.py
           python -m unittest discover -s tools -p 'test_large_llm.py'
           python -m unittest discover -s tools -p 'test_large_corpus.py'
+          python -m unittest discover -s tools -p 'test_large_checkpoint.py'
       - name: Measure exact router separately from model
         run: python tools/evaluate_exact_reasoning.py --output exact-report.json
       - name: Build reproducible large-model curriculum
@@ -39,7 +42,7 @@ jobs:
       - name: Upload curriculum and hashes
         uses: actions/upload-artifact@v4
         with:
-          name: nexus-phase11-large-corpus
+          name: nexus-phase12-large-corpus
           path: large-corpus/
           if-no-files-found: error
           retention-days: 30
