@@ -1,4 +1,4 @@
-"""Offline retrieval and optional local Ollama generation. No automatic tool execution."""
+"""Offline retrieval, bounded exact calculations and optional local Ollama generation."""
 import argparse
 import json
 import pathlib
@@ -6,6 +6,7 @@ import re
 import subprocess
 import urllib.request
 import memory
+from exact_reasoning import solve as solve_exact
 
 MAX_RESPONSE=2*1024*1024
 
@@ -47,6 +48,15 @@ def answer(binary,library,question,model=None,embedding_index=None,embedding_mod
     if not question.strip() or len(question)>2000:
         raise ValueError("question must contain 1–2000 characters")
     if bool(embedding_index)!=bool(embedding_model):raise ValueError("embedding index and model are required together")
+    if trusted_only and trust_policy is None:raise ValueError("trusted-only requires a trust policy")
+    # A standalone exact calculation needs no documents or model. Never bypass
+    # a configured author trust policy; this branch is only for public queries.
+    if trust_policy is None and not trusted_only:
+        calculation=solve_exact(question)
+        if calculation is not None:
+            units={"conversion":"cm","speed":"m/s","density":"g/cm³"}
+            unit=units.get(calculation["task"],"")
+            return {"mode":"exact_calculation","answer":calculation["result"]+(" "+unit if unit else ""),"sources":[],"verified":False,"calculation":{**calculation,"unit":unit,"exact":True}}
     context=[q[:300] for q in (previous_questions or [])[-2:] if isinstance(q,str)]
     retrieval_query=(" ".join(context+[question]))[-2000:]
     if embedding_index:

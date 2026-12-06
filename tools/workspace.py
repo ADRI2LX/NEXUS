@@ -40,8 +40,11 @@ def library(data,q,offset,mode="lexical"):
     return body
 def assistant_view(q,result,model=None,embedding_model=None):
     notice=("Local generation enabled: "+esc(model)+". Generated output is unverified.") if model else "Retrieval mode: no generated answer. Start the hub with --model to enable installed local Ollama generation."
-    body='<h1 class="ai-heading">Knowledge assistant</h1><div class="notice">'+notice+'</div><p class="muted">Retrieval: '+(esc(embedding_model)+" · neural embeddings" if embedding_model else "local lexical search")+'</p>'+form(q,"/assistant")
-    if result is not None:
+    body='<h1 class="ai-heading">Knowledge assistant</h1><div class="notice">'+notice+'</div><p class="muted">Retrieval: '+(esc(embedding_model)+" · neural embeddings" if embedding_model else "local lexical search")+'</p><p class="muted">Supported standalone exact calculations run locally without a model. Example: Résous 3x + 5 = 12 pour x.</p>'+form(q,"/assistant")
+    if result is not None and result["mode"]=="exact_calculation":
+        calculation=result["calculation"]
+        body+='<div class="panel"><h2>Exact local calculation</h2><p>'+esc(result["answer"])+'</p><small>Formula: '+esc(calculation["formula"])+' · Operands: '+esc(", ".join(map(str,calculation["operands"])))+' · '+esc(calculation["provenance"])+'</small><p>Computed from the stated inputs, not a verified documentary claim. No model or document used.</p></div>'
+    elif result is not None:
         body+='<div class="panel"><h2>'+("Generated answer · unverified" if result["mode"]=="local_generation" else "Retrieved evidence")+'</h2><p>'+esc(result["answer"])+'</p></div>'+cards([dict(id=x["revision_id"],title=x["title"],excerpt=x["excerpt"]+((" · Author policy: "+x["author_status"]) if "author_status" in x else "")) for x in result["sources"]])
     if result is not None:
         for source in result["sources"]:

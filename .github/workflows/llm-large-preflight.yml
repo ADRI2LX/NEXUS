@@ -8,6 +8,10 @@ on:
       - 'tools/evaluate_exact_reasoning.py'
       - 'tools/train_large_llm.py'
       - 'tools/test_large_llm.py'
+      - 'tools/build_large_corpus.py'
+      - 'tools/test_large_corpus.py'
+      - 'tools/assistant.py'
+      - 'tools/workspace.py'
       - 'tools/llm_science.py'
       - 'requirements-llm-qlora.txt'
       - '.github/workflows/llm-large-preflight.yml'
@@ -27,8 +31,18 @@ jobs:
         run: |
           python -m compileall -q tools/exact_reasoning.py tools/evaluate_exact_reasoning.py tools/train_large_llm.py
           python -m unittest discover -s tools -p 'test_large_llm.py'
+          python -m unittest discover -s tools -p 'test_large_corpus.py'
       - name: Measure exact router separately from model
         run: python tools/evaluate_exact_reasoning.py --output exact-report.json
+      - name: Build reproducible large-model curriculum
+        run: python tools/build_large_corpus.py --output large-corpus
+      - name: Upload curriculum and hashes
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexus-phase11-large-corpus
+          path: large-corpus/
+          if-no-files-found: error
+          retention-days: 30
       - uses: actions/upload-artifact@v4
         with:
           name: nexus-phase10-exact-router
